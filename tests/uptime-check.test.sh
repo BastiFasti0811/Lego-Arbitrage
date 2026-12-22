@@ -107,6 +107,36 @@ state_value() { sed -n "s/^$1=//p" "${SANDBOX}/state/test.state"; }
 expect_rc() { [[ "${RC}" == "$1" ]] || fail "expected exit $1, got ${RC} ($(tail -n1 "${SANDBOX}/out.log"))"; }
 expect_tg() { [[ "$(tg_count)" == "$1" ]] || fail "expected $1 Telegram message(s), got $(tg_count)"; }
 
+# ── Installer: token from the api container, chat id from the database ──
+make_sandbox installer_imports_telegram
+cat > "${SANDBOX}/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  ps*service=api*) echo id-api ;;
+  ps*service=postgres*) echo id-pg ;;
+  "exec id-api printenv TELEGRAM_BOT_TOKEN") [[ -n "${API_TOKEN}" ]] && echo "${API_TOKEN}" ;;
+  "exec id-pg "*"key = 'telegram_chat_id'"*) echo 4711 ;;
+  *) exit 1 ;;
+esac
+STUB
+printf '#!/usr/bin/env bash\n' > "${SANDBOX}/bin/systemctl"
+chmod +x "${SANDBOX}/bin/docker" "${SANDBOX}/bin/systemctl"
+run_install() {
+  set +e
+  PATH="${SANDBOX}/bin:${PATH}" XDG_CONFIG_HOME="${SANDBOX}/xdg" HOME="${SANDBOX}" API_TOKEN="$1" \
+    bash "${REPO_DIR}/scripts/install-uptime-check.sh" --project test --import-telegram --no-start \
+    > "${SANDBOX}/out.log" 2>&1
+  RC=$?
+  set -e
+}
+run_install ""
+expect_rc 1
+run_install "${FAKE_TOKEN}"
+expect_rc 0
+grep -qx "TELEGRAM_BOT_TOKEN=${FAKE_TOKEN}" "${SANDBOX}/xdg/lego-uptime/test.env" || fail "token not imported"
+grep -qx "TELEGRAM_CHAT_ID=4711" "${SANDBOX}/xdg/lego-uptime/test.env" || fail "chat id not imported"
+grep -q "${FAKE_TOKEN}" "${SANDBOX}/out.log" && fail "installer printed the token"
+
 # ── 1. Healthy stack: exit 0, no message ──
 make_sandbox healthy
 run_check

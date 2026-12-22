@@ -91,7 +91,7 @@ export default function HomeScanPanel() {
 
       {!status.token_configured && (
         <p className="text-text-muted text-xs mt-3">
-          Noch kein Heimrechner-Token: Einstellungen › Catawiki › Heimrechner-Token setzen und denselben Wert
+          Noch kein Heimrechner-Token: REMOTE_SCAN_TOKEN in backend/.env setzen und denselben Wert
           auf dem PC in <code>%USERPROFILE%\.lego-arbitrage\home-scan.env</code> eintragen
           (legt <code>scripts\install-catawiki-home-scan.ps1</code> an).
         </p>

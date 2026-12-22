@@ -145,6 +145,53 @@ files of their time. Do not `docker builder prune` while the backend has no
 lock file (the pip layer pins today's versions); rotate the secrets instead if
 an image or `/var/lib/docker` backup ever left the host.
 
+### No secrets in the database
+
+`TELEGRAM_BOT_TOKEN`, `CATAWIKI_COOKIE_HEADER`, `BRICKLINK_COOKIE_HEADER` and
+`REMOTE_SCAN_TOKEN` are read from `backend/.env` only (#46). The settings page
+shows "gesetzt" or "nicht gesetzt", the settings API refuses to store them, and
+log lines are redacted by value and by name (`backend/app/logging_setup.py`).
+Changing one means editing `backend/.env` and recreating the containers;
+`docker compose restart` keeps the old environment:
+
+```bash
+docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --force-recreate api worker beat
+```
+
+Put cookie headers in single quotes, otherwise compose interprets `$` and ` #`.
+
+Migration `c8e4f1a6d3b9` deletes the old rows from `app_settings`. It aborts
+and deletes nothing while a value stored there is missing in `backend/.env`.
+Before that deploy, either add a freshly rotated value by hand or move the
+stored one. This prints no value:
+
+```bash
+cd /srv/lego-arbitrage
+umask 077
+move_secret() {
+  value="$(docker exec lego-postgres-prod sh -c \
+    "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -At -c \"select value from app_settings where key = '$1'\"")"
+  if [ -n "$value" ] && ! grep -q "^$2=" backend/.env; then
+    printf "\n%s='%s'\n" "$2" "$value" >> backend/.env && echo "$2 added"
+  fi
+  unset value
+}
+move_secret telegram_bot_token TELEGRAM_BOT_TOKEN
+move_secret catawiki_cookie_header CATAWIKI_COOKIE_HEADER
+move_secret bricklink_cookie_header BRICKLINK_COOKIE_HEADER
+move_secret remote_scan_token REMOTE_SCAN_TOKEN
+```
+
+Check after the deploy (prints key names, expected: no line):
+
+```bash
+docker exec lego-postgres-prod sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c \
+  "select key from app_settings where is_secret or key ~ '"'"'(token|secret|password|cookie)'"'"'"'
+```
+
+Dumps from before that deploy still contain the old values until they rotate
+out (restic keeps 6 months). Only rotating the secret makes them worthless.
+
 ## Required Config Split
 
 - `.env.prod`: host-level Compose values such as `DATA_ROOT`,
@@ -376,8 +423,8 @@ everything is healthy again. A stopped container is reported within about
 Telegram send is retried on the next run.
 
 Telegram is called directly with curl, not through the app: the bot token
-lives in the `app_settings` table, which is unreachable exactly when the
-alarm matters. The check therefore keeps its own copy in
+lives in the environment of the app containers, which are down exactly when
+the alarm matters. The check therefore keeps its own copy in
 `~/.config/lego-uptime/lego-arbitrage.env` (mode 0600, outside the repo; the
 token is handed to curl on stdin, never on the command line).
 
@@ -385,13 +432,13 @@ Install once, from the prod checkout so that deploys update the script:
 
 ```bash
 cd /srv/lego-arbitrage
-bash scripts/install-uptime-check.sh --import-telegram   # copies token + chat id from app_settings
+bash scripts/install-uptime-check.sh --import-telegram   # copies token (backend/.env) + chat id
 systemctl --user list-timers 'lego-uptime-*'
 journalctl --user -u lego-uptime-lego-arbitrage.service -n 20
 ```
 
-Re-run with `--import-telegram` after changing the bot token in the
-dashboard settings. Remove with `--uninstall`. Other knobs (`FAIL_THRESHOLD`,
+Re-run with `--import-telegram` after changing `TELEGRAM_BOT_TOKEN` in
+`backend/.env` and recreating the containers. Remove with `--uninstall`. Other knobs (`FAIL_THRESHOLD`,
 `REALERT_SECONDS`, `HEALTH_URL`, `SERVICES`, `BACKUP_DIR`,
 `BACKUP_MAX_AGE_HOURS`) can go into the same config file; see the header of
 the script. With `BACKUP_DIR` set the check also fails on a stale nightly
@@ -501,8 +548,8 @@ What is backed up, and where (state 21.10.2026):
 disk as everything else on victus. The local archives alone do not survive a
 disk loss; the off-site copies do. The restic job is part of the NixOS host
 configuration, runs as root and is not managed from this repo; it encrypts
-with its own password. Archives are written with mode 0600: the dump contains
-`app_settings` (bot token, API keys). Every run also sets the backup
+with its own password. Archives are written with mode 0600: dumps from before
+#46 contain secrets in `app_settings`. Every run also sets the backup
 directory to 0700 and tightens older entries below it (files 0600, folders
 0700), which covers dumps from before the umask, `cron.log` and `manual/`.
 
@@ -695,8 +742,9 @@ runner and API share one `PARSER_VERSION`, so a deploy updates both and the
 
 Setup (once, from the prod checkout, after the deploy that brought the scripts):
 
-1. In the app: Einstellungen > Catawiki: set `Heimrechner-Token` (at least 24
-   random characters), `Scan URLs` (one category URL per line, e.g.
+1. Set `REMOTE_SCAN_TOKEN` in `backend/.env` (at least 24 random characters) and
+   recreate the containers ([Secrets](#no-secrets-in-the-database)). In the
+   app: Einstellungen > Catawiki: set `Scan URLs` (one category URL per line, e.g.
    `https://www.catawiki.com/de/c/375-lego`) and `Automatischer Scan`
    (`daily` = 08:40 Berlin).
 2. On victus:
@@ -710,22 +758,21 @@ Setup (once, from the prod checkout, after the deploy that brought the scripts):
 
    Without `--import-token` the installer generates a token into
    `~/.config/lego-catawiki-scan/lego-arbitrage.env` (0600), which then has to
-   be entered in the app. The installer warns (without printing values) when
-   the token differs from `app_settings` or URLs/schedule are missing.
+   be added to `backend/.env`. The installer warns (without printing values) when
+   the token differs from `REMOTE_SCAN_TOKEN` or URLs/schedule are missing.
 3. Test by hand: `bash scripts/catawiki-home-scan.sh --force --dry-run` scans
    without a job and sends nothing; the button "Catawiki jetzt scannen" in the
    watchlist triggers a real job within 10 minutes.
 
 Runner token: at least 24 characters (`MIN_TOKEN_LENGTH` in
-`backend/app/services/remote_scan.py`; the settings API rejects shorter
-values, and a shorter stored value opens nothing). Generate it with
+`backend/app/services/remote_scan.py`; a shorter value opens nothing). Generate it with
 `openssl rand -hex 32` or let the installer do it. Every 401 on
 `/api/remote-scan/runner/*` logs `remote_scan.runner_token_rejected` in
 `lego-api-prod` with `reason` (`missing`, `mismatch`, `token_not_configured`,
 `configured_token_too_short`), path and client address (the Caddy container
 for requests through Caddy, `127.0.0.1` for the runner inside the api
 container), never the token. A run of `mismatch` lines means someone guesses:
-set a new token in the app and on the runner.
+set a new token in `backend/.env` and on the runner.
 
 ```bash
 docker logs lego-api-prod --since 24h 2>&1 | grep runner_token_rejected

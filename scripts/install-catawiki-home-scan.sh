@@ -16,10 +16,10 @@
 # Options:
 #   --project NAME     compose project (default lego-arbitrage = prod)
 #   --interval MIN     minutes between runs, 1-59 (default 10)
-#   --import-token     copy remote_scan_token from the app_settings table of the
-#                      running stack (value is never printed). Without it, an
-#                      existing token in the config is kept, else a new one is
-#                      generated and has to be entered in the app.
+#   --import-token     copy REMOTE_SCAN_TOKEN from the running api container,
+#                      i.e. from backend/.env (value is never printed). Without
+#                      it, an existing token in the config is kept, else a new
+#                      one is generated and has to be added to backend/.env.
 #   --no-start         write the files but do not enable/start the timer
 #   --uninstall        stop and remove the timer of --project (config kept)
 #
@@ -110,38 +110,51 @@ read_setting() {
     | tr -d '\r\n'
 }
 
+api_id="$(docker ps -q \
+  --filter "label=com.docker.compose.project=${PROJECT}" \
+  --filter "label=com.docker.compose.service=api" | head -n1)"
+# The token lives in backend/.env only; the container has it as env_file.
+# printenv exits 1 when it is unset.
+read_api_token() {
+  trim "$( { docker exec "${api_id}" printenv REMOTE_SCAN_TOKEN || true; } | tr -d '\r\n')"
+}
+
 if (( IMPORT_TOKEN == 1 )); then
-  if [[ -z "${pg_id}" ]]; then
-    echo "No running postgres container for project ${PROJECT}" >&2
+  if [[ -z "${api_id}" ]]; then
+    echo "No running api container for project ${PROJECT}" >&2
     exit 1
   fi
-  token="$(trim "$(read_setting remote_scan_token)")"
+  token="$(read_api_token)"
   if (( ${#token} < 24 )); then
-    echo "remote_scan_token is not set (or shorter than 24 characters) in app_settings of ${PROJECT}." >&2
-    echo "Set it in the app (Einstellungen > Catawiki > Heimrechner-Token) or re-run without --import-token." >&2
+    echo "REMOTE_SCAN_TOKEN is not set (or shorter than 24 characters) in the api container of ${PROJECT}." >&2
+    echo "Add it to backend/.env and recreate the containers, or re-run without --import-token." >&2
     exit 1
   fi
   set_cfg LEGO_REMOTE_SCAN_TOKEN "${token}"
   unset token
-  echo "Token imported from app_settings of ${PROJECT} into ${CONFIG_FILE}"
+  echo "Token imported from the api container of ${PROJECT} into ${CONFIG_FILE}"
 elif [[ -z "$(cfg_value LEGO_REMOTE_SCAN_TOKEN)" ]]; then
   # 32 random bytes, URL-safe base64 (43 characters), like the Windows installer.
   set_cfg LEGO_REMOTE_SCAN_TOKEN "$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')"
-  echo "New token generated in ${CONFIG_FILE}. Enter the same value in the app under"
-  echo "  Einstellungen > Catawiki > Heimrechner-Token"
-  echo "Show it with: sed -n 's/^LEGO_REMOTE_SCAN_TOKEN=//p' ${CONFIG_FILE}"
+  echo "New token generated in ${CONFIG_FILE}. Copy it to backend/.env (prints nothing):"
+  echo "  sed -n 's/^LEGO_REMOTE_SCAN_TOKEN=/REMOTE_SCAN_TOKEN=/p' ${CONFIG_FILE} >> backend/.env"
+  echo "then recreate the containers (docs/deploy.md#secrets)."
 fi
 
 # Plausibility against the running stack, without printing any value.
-if [[ -n "${pg_id}" ]]; then
-  db_token="$(trim "$(read_setting remote_scan_token)")"
-  if [[ -z "${db_token}" ]]; then
-    echo "WARNING: app_settings has no remote_scan_token yet: prod answers 401 until it is set." >&2
-  elif [[ "${db_token}" != "$(cfg_value LEGO_REMOTE_SCAN_TOKEN)" ]]; then
-    echo "WARNING: token in ${CONFIG_FILE} differs from app_settings: prod answers 401." >&2
-    echo "         Re-run with --import-token to take the app's value." >&2
+if [[ -n "${api_id}" ]]; then
+  api_token="$(read_api_token)"
+  if [[ -z "${api_token}" ]]; then
+    echo "WARNING: the api container has no REMOTE_SCAN_TOKEN yet: prod answers 401 until it is set." >&2
+  elif [[ "${api_token}" != "$(cfg_value LEGO_REMOTE_SCAN_TOKEN)" ]]; then
+    echo "WARNING: token in ${CONFIG_FILE} differs from REMOTE_SCAN_TOKEN: prod answers 401." >&2
+    echo "         Re-run with --import-token to take the server's value." >&2
   fi
-  unset db_token
+  unset api_token
+else
+  echo "WARNING: no running api container for ${PROJECT}; token not checked." >&2
+fi
+if [[ -n "${pg_id}" ]]; then
   if [[ -z "$(read_setting catawiki_scan_urls | tr -d '[:space:]')" ]]; then
     echo "NOTE: catawiki_scan_urls is empty: the runner polls, but there is nothing to scan." >&2
   fi
@@ -150,7 +163,7 @@ if [[ -n "${pg_id}" ]]; then
     echo "NOTE: catawiki_scan_frequency is off: scans only run via the button in the watchlist." >&2
   fi
 else
-  echo "WARNING: no running postgres container for ${PROJECT}; token and scan URLs not checked." >&2
+  echo "WARNING: no running postgres container for ${PROJECT}; scan URLs not checked." >&2
 fi
 
 # ── systemd user units ───────────────────────────────────

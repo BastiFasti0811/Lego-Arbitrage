@@ -17,9 +17,10 @@
 #                         (see BACKUP_DIR in uptime-check.sh). Default for the
 #                         prod project on first install: BACKUP_DIR, else
 #                         ${DATA_ROOT}/backups, from ../.env.prod. "" disables.
-#   --import-telegram     copy bot token and chat id from the app_settings table
-#                         of a running stack (values are never printed)
-#   --telegram-from NAME  project whose database holds the Telegram settings
+#   --import-telegram     copy the bot token from the running api container
+#                         (backend/.env) and the chat id from app_settings, or
+#                         from the container too (values are never printed)
+#   --telegram-from NAME  project whose stack holds the Telegram settings
 #                         (default: lego-arbitrage)
 #   --no-start            write the files but do not enable/start the timer
 #   --uninstall           stop and remove the timer of --project (config kept)
@@ -61,7 +62,7 @@ while (( $# > 0 )); do
     --telegram-from) TELEGRAM_FROM="$2"; shift 2 ;;
     --no-start) START=0; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
-    -h|--help) sed -n '2,36p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '2,37p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -125,8 +126,11 @@ if (( IMPORT_TELEGRAM == 1 )); then
   pg_id="$(docker ps -q \
     --filter "label=com.docker.compose.project=${TELEGRAM_FROM}" \
     --filter "label=com.docker.compose.service=postgres" | head -n1)"
-  if [[ -z "${pg_id}" ]]; then
-    echo "No running postgres container for project ${TELEGRAM_FROM}" >&2
+  api_id="$(docker ps -q \
+    --filter "label=com.docker.compose.project=${TELEGRAM_FROM}" \
+    --filter "label=com.docker.compose.service=api" | head -n1)"
+  if [[ -z "${pg_id}" || -z "${api_id}" ]]; then
+    echo "No running postgres/api container for project ${TELEGRAM_FROM}" >&2
     exit 1
   fi
   read_setting() {
@@ -135,10 +139,13 @@ if (( IMPORT_TELEGRAM == 1 )); then
       "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -At -c \"select value from app_settings where key = '$1'\"" \
       | tr -d '\r\n'
   }
-  token="$(read_setting telegram_bot_token)"
+  # printenv exits 1 when the variable is unset.
+  read_env() { { docker exec "${api_id}" printenv "$1" || true; } | tr -d '\r\n'; }
+  token="$(read_env TELEGRAM_BOT_TOKEN)"
   chat_id="$(read_setting telegram_chat_id)"
+  [[ -n "${chat_id}" ]] || chat_id="$(read_env TELEGRAM_CHAT_ID)"
   if [[ -z "${token}" || -z "${chat_id}" ]]; then
-    echo "telegram_bot_token/telegram_chat_id not set in app_settings of ${TELEGRAM_FROM}" >&2
+    echo "TELEGRAM_BOT_TOKEN (backend/.env) or telegram_chat_id (app settings) not set in ${TELEGRAM_FROM}" >&2
     exit 1
   fi
   set_cfg TELEGRAM_BOT_TOKEN "${token}"
@@ -157,8 +164,8 @@ else
   if ! printf 'url = "https://api.telegram.org/bot%s/getMe"\n' "$(cfg_value TELEGRAM_BOT_TOKEN)" \
       | curl -sS --fail -o /dev/null --max-time 15 -K - 2>/dev/null; then
     echo "WARNING: Telegram rejected the bot token (getMe failed): alarms will not arrive." >&2
-    echo "         Create a new token with @BotFather, save it in the dashboard settings," >&2
-    echo "         then re-run with --import-telegram." >&2
+    echo "         Create a new token with @BotFather, set TELEGRAM_BOT_TOKEN in backend/.env," >&2
+    echo "         recreate the containers, then re-run with --import-telegram." >&2
   fi
   # A chat id is numeric (user/group, groups start with -) or @channelname.
   if ! [[ "$(cfg_value TELEGRAM_CHAT_ID)" =~ ^(-?[0-9]+|@[A-Za-z0-9_]{5,})$ ]]; then

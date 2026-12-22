@@ -1,4 +1,8 @@
-"""Settings API for DB-backed runtime configuration."""
+"""Settings API for DB-backed runtime configuration.
+
+Credentials are not settings: they live in backend/.env. The API only reports
+whether each one is set and refuses to store one (#46).
+"""
 
 import re
 
@@ -10,11 +14,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AppSetting, get_session
 from app.models.heartbeat import TaskHeartbeat
-from app.runtime_settings import get_settings_map
+from app.runtime_settings import ENV_ONLY_SETTINGS, env_secret, get_settings_map
 from app.tasks.celery_app import celery_app
 
 router = APIRouter()
-SECRET_MASK = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
@@ -26,17 +29,15 @@ DEFAULT_USER_AGENT = (
 _INVISIBLE_RE = re.compile(r"[\s​-‍­﻿]")
 
 
-def describe_stored_value(value: str | None) -> tuple[int, bool, str]:
-    """Describe a secret without transporting it: length, whitespace, last four.
+def describe_stored_value(value: str | None) -> tuple[int, bool]:
+    """Length and invisible characters of a stored value.
 
-    Secrets are masked on the way out, so the UI cannot tell a 46-character
-    token from a pasted bot name — the stored Telegram credentials were wrong
-    in exactly that invisible way. These three facts identify a value without
-    sending it over an unencrypted connection.
+    A chat id pasted with a zero-width space looks correct in the UI and still
+    fails; these two facts make that visible.
     """
     if not value:
-        return 0, False, ""
-    return len(value), bool(_INVISIBLE_RE.search(value)), value[-4:]
+        return 0, False
+    return len(value), bool(_INVISIBLE_RE.search(value))
 
 
 class SettingResponse(BaseModel):
@@ -48,7 +49,8 @@ class SettingResponse(BaseModel):
     description: str | None
     value_length: int = 0
     has_whitespace: bool = False
-    value_tail: str = ""
+    # Secrets only: whether backend/.env sets the variable. Never the value.
+    is_set: bool | None = None
 
     model_config = {"from_attributes": True}
 
@@ -58,66 +60,19 @@ class SettingUpdate(BaseModel):
     value: str | None
 
 
-DEFAULT_SETTINGS = [
+# Credentials from backend/.env, shown as "set yes/no". Keys = ENV_ONLY_SETTINGS.
+SECRET_SETTINGS = [
     {
         "key": "telegram_bot_token",
         "category": "telegram",
         "label": "Telegram Bot Token",
         "description": "Token von @BotFather",
-        "is_secret": True,
-    },
-    {
-        "key": "telegram_chat_id",
-        "category": "telegram",
-        "label": "Telegram Chat ID",
-        "description": "Deine Chat ID fuer Notifications",
-        "is_secret": False,
-    },
-    {
-        "key": "telegram_alert_on_go_only",
-        "category": "telegram",
-        "label": "Nur GO Alerts",
-        "description": "Nur GO/GO_STAR Benachrichtigungen senden",
-        "is_secret": False,
-        "value": "true",
-    },
-    {
-        "key": "app_public_url",
-        "category": "telegram",
-        "label": "App-Adresse für Links",
-        "description": "Adresse, unter der das Handy die App erreicht, z. B. http://victus.<tailnet>.ts.net/lego. "
-        "Ohne sie fehlt im Deal-Alert der Knopf „Im Checker“.",
-        "is_secret": False,
     },
     {
         "key": "catawiki_cookie_header",
         "category": "catawiki",
         "label": "Cookie Header",
         "description": "Optionaler Cookie-Header fuer geschuetzte Catawiki-Requests",
-        "is_secret": True,
-    },
-    {
-        "key": "catawiki_user_agent",
-        "category": "catawiki",
-        "label": "User Agent",
-        "description": "Optionaler User Agent fuer Catawiki-Scans",
-        "is_secret": False,
-        "value": DEFAULT_USER_AGENT,
-    },
-    {
-        "key": "catawiki_scan_urls",
-        "category": "catawiki",
-        "label": "Scan URLs",
-        "description": "Eine Kategorie-URL pro Zeile",
-        "is_secret": False,
-    },
-    {
-        "key": "catawiki_max_results_per_url",
-        "category": "catawiki",
-        "label": "Max Ergebnisse pro URL",
-        "description": "Begrenzt, wie viele Lots pro Kategorie verarbeitet werden",
-        "is_secret": False,
-        "value": "20",
     },
     {
         "key": "remote_scan_token",
@@ -126,31 +81,70 @@ DEFAULT_SETTINGS = [
         "description": (
             "Zufallswert (mind. 24 Zeichen), den auch das Scan-Skript auf dem Heimrechner kennt. "
             "Oeffnet nur die Catawiki-Scan-Schnittstelle, nicht die App; der Heimrechner "
-            "bekommt damit auch den Catawiki-Cookie-Header von oben."
+            "bekommt damit auch den Catawiki-Cookie-Header."
         ),
-        "is_secret": True,
-    },
-    {
-        "key": "catawiki_scan_frequency",
-        "category": "catawiki",
-        "label": "Automatischer Scan",
-        "description": "daily = taeglich 08:40, weekly = Sonntag 08:40, off = aus (Europe/Berlin)",
-        "is_secret": False,
-        "value": "off",
     },
     {
         "key": "bricklink_cookie_header",
         "category": "bricklink",
         "label": "Cookie Header",
         "description": "Optionaler Cookie-Header fuer geschuetzte BrickLink-Requests",
-        "is_secret": True,
+    },
+]
+
+DEFAULT_SETTINGS = [
+    {
+        "key": "telegram_chat_id",
+        "category": "telegram",
+        "label": "Telegram Chat ID",
+        "description": "Deine Chat ID fuer Notifications",
+    },
+    {
+        "key": "telegram_alert_on_go_only",
+        "category": "telegram",
+        "label": "Nur GO Alerts",
+        "description": "Nur GO/GO_STAR Benachrichtigungen senden",
+        "value": "true",
+    },
+    {
+        "key": "app_public_url",
+        "category": "telegram",
+        "label": "App-Adresse für Links",
+        "description": "Adresse, unter der das Handy die App erreicht, z. B. http://victus.<tailnet>.ts.net/lego. "
+        "Ohne sie fehlt im Deal-Alert der Knopf „Im Checker“.",
+    },
+    {
+        "key": "catawiki_user_agent",
+        "category": "catawiki",
+        "label": "User Agent",
+        "description": "Optionaler User Agent fuer Catawiki-Scans",
+        "value": DEFAULT_USER_AGENT,
+    },
+    {
+        "key": "catawiki_scan_urls",
+        "category": "catawiki",
+        "label": "Scan URLs",
+        "description": "Eine Kategorie-URL pro Zeile",
+    },
+    {
+        "key": "catawiki_max_results_per_url",
+        "category": "catawiki",
+        "label": "Max Ergebnisse pro URL",
+        "description": "Begrenzt, wie viele Lots pro Kategorie verarbeitet werden",
+        "value": "20",
+    },
+    {
+        "key": "catawiki_scan_frequency",
+        "category": "catawiki",
+        "label": "Automatischer Scan",
+        "description": "daily = taeglich 08:40, weekly = Sonntag 08:40, off = aus (Europe/Berlin)",
+        "value": "off",
     },
     {
         "key": "bricklink_user_agent",
         "category": "bricklink",
         "label": "User Agent",
         "description": "Optionaler User Agent fuer BrickLink-Scans",
-        "is_secret": False,
         "value": DEFAULT_USER_AGENT,
     },
     {
@@ -158,14 +152,12 @@ DEFAULT_SETTINGS = [
         "category": "bricklink",
         "label": "Scan URLs",
         "description": "Eine BrickLink-Such- oder Store-URL pro Zeile",
-        "is_secret": False,
     },
     {
         "key": "bricklink_max_results_per_url",
         "category": "bricklink",
         "label": "Max Ergebnisse pro URL",
         "description": "Begrenzt, wie viele Lots pro BrickLink-URL verarbeitet werden",
-        "is_secret": False,
         "value": "20",
     },
     {
@@ -176,7 +168,6 @@ DEFAULT_SETTINGS = [
             "true = der Agent stellt freigegebene Kleinanzeigen-Entwürfe ohne Klick je Anzeige ein. "
             "Greift erst nach den ersten drei eingestellten Anzeigen; Tageslimit (3) und Pausen bleiben."
         ),
-        "is_secret": False,
         "value": "false",
     },
 ]
@@ -185,7 +176,7 @@ DEFAULT_SETTINGS_BY_KEY = {setting["key"]: setting for setting in DEFAULT_SETTIN
 
 @router.get("/", response_model=list[SettingResponse])
 async def list_settings(category: str | None = None, session: AsyncSession = Depends(get_session)):
-    """List all settings. Secret values are masked."""
+    """List all settings. Secrets only carry is_set, never a value."""
     result = await session.execute(select(AppSetting))
     existing = result.scalars().all()
     existing_keys = {setting.key for setting in existing}
@@ -198,20 +189,24 @@ async def list_settings(category: str | None = None, session: AsyncSession = Dep
         result = await session.execute(select(AppSetting))
         existing = result.scalars().all()
 
-    response: list[SettingResponse] = []
+    response = [
+        SettingResponse(**secret, value=None, is_secret=True, is_set=env_secret(secret["key"]) is not None)
+        for secret in SECRET_SETTINGS
+        if not category or secret["category"] == category
+    ]
     for setting in existing:
         if category and setting.category != category:
             continue
         if setting.category == "internal":
             # Zustaende wie "Scan angefordert um", keine Einstellungen.
             continue
+        if setting.is_secret or setting.key in ENV_ONLY_SETTINGS:
+            # Altbestand aus der Zeit vor #46: nie ausliefern.
+            continue
         setting_response = SettingResponse.model_validate(setting)
-        length, has_whitespace, tail = describe_stored_value(setting.value)
+        length, has_whitespace = describe_stored_value(setting.value)
         setting_response.value_length = length
         setting_response.has_whitespace = has_whitespace
-        if setting.is_secret and setting.value:
-            setting_response.value = SECRET_MASK
-            setting_response.value_tail = tail
         response.append(setting_response)
 
     return response
@@ -221,13 +216,13 @@ async def list_settings(category: str | None = None, session: AsyncSession = Dep
 async def update_settings(updates: list[SettingUpdate], session: AsyncSession = Depends(get_session)):
     """Update one or more settings."""
     for update in updates:
+        if update.key in ENV_ONLY_SETTINGS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{update.key.upper()} steht nur in backend/.env und wird nicht in der Datenbank gespeichert",
+            )
         if update.key == "catawiki_scan_frequency" and update.value not in {"daily", "weekly", "off"}:
             raise HTTPException(status_code=400, detail="Catawiki-Intervall: daily, weekly oder off")
-        if (
-            update.key == "remote_scan_token" and update.value and update.value != SECRET_MASK
-            and len(update.value.strip()) < 24
-        ):
-            raise HTTPException(status_code=400, detail="Heimrechner-Token: mindestens 24 Zeichen")
         if update.key == "ka_autopost_without_approval" and update.value not in {"true", "false"}:
             raise HTTPException(status_code=400, detail="Ohne Freigabe einstellen: true oder false")
         default = DEFAULT_SETTINGS_BY_KEY.get(update.key)
@@ -236,8 +231,6 @@ async def update_settings(updates: list[SettingUpdate], session: AsyncSession = 
 
         result = await session.execute(select(AppSetting).where(AppSetting.key == update.key))
         setting = result.scalar_one_or_none()
-        if setting and setting.is_secret and update.value == SECRET_MASK:
-            continue
         if setting:
             setting.value = update.value
         else:
@@ -265,7 +258,7 @@ async def test_telegram(session: AsyncSession = Depends(get_session)):
     chat_id = runtime_settings.get("telegram_chat_id")
 
     if not token or not chat_id:
-        raise HTTPException(status_code=400, detail="Telegram Bot Token und Chat ID muessen gesetzt sein")
+        raise HTTPException(status_code=400, detail="TELEGRAM_BOT_TOKEN (backend/.env) oder Chat ID fehlt")
 
     async with httpx.AsyncClient() as client:
         response = await client.post(

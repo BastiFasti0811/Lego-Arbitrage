@@ -36,7 +36,7 @@ make_sandbox() {
   export DOCKER_LOG="${SANDBOX}/docker.log" ENV_COPY="${SANDBOX}/env-copy" SYSTEMCTL_LOG="${SANDBOX}/systemctl.log"
   : > "${DOCKER_LOG}"
   : > "${SYSTEMCTL_LOG}"
-  export API_RUNNING=1 PG_RUNNING=1 EXEC_STATUS=0 DB_TOKEN="${TOKEN}"
+  export API_RUNNING=1 PG_RUNNING=1 EXEC_STATUS=0 API_TOKEN="${TOKEN}"
   export DB_URLS="https://www.catawiki.com/de/c/375-lego" DB_FREQUENCY="daily"
   CONFIG="${SANDBOX}/config/lego-catawiki-scan/lego-arbitrage.env"
   unset COMPOSE_PROJECT CATAWIKI_SCAN_CONFIG LOCK_FILE
@@ -56,9 +56,9 @@ case "$1" in
       stat -c '%a' "$3" > "${ENV_COPY}.mode"
       exit "${EXEC_STATUS}"
     fi
-    # psql read of app_settings
+    # printenv in the api container, psql read of app_settings
     case "$*" in
-      *"key = 'remote_scan_token'"*) printf '%s\n' "${DB_TOKEN}" ;;
+      "exec id-api printenv REMOTE_SCAN_TOKEN") [[ -n "${API_TOKEN}" ]] || exit 1; printf '%s\n' "${API_TOKEN}" ;;
       *"key = 'catawiki_scan_urls'"*) printf '%s\n' "${DB_URLS}" ;;
       *"key = 'catawiki_scan_frequency'"*) printf '%s\n' "${DB_FREQUENCY}" ;;
     esac ;;
@@ -174,28 +174,28 @@ grep -q "enable" "${SYSTEMCTL_LOG}" && fail "--no-start must not enable the time
 
 make_sandbox installer_keeps_existing_token_and_warns_on_mismatch
 write_config
-export DB_TOKEN="other-token-0123456789012345678901"
+export API_TOKEN="other-token-0123456789012345678901"
 run_installer --no-start --interval 5
 grep -qx "LEGO_REMOTE_SCAN_TOKEN=${TOKEN}" "${CONFIG}" || fail "existing token replaced"
-[[ "${OUTPUT}" == *"differs from app_settings"* ]] || fail "mismatch not reported: ${OUTPUT}"
-[[ "${OUTPUT}" == *"${DB_TOKEN}"* ]] && fail "installer printed the database token"
+[[ "${OUTPUT}" == *"differs from REMOTE_SCAN_TOKEN"* ]] || fail "mismatch not reported: ${OUTPUT}"
+[[ "${OUTPUT}" == *"${API_TOKEN}"* ]] && fail "installer printed the server token"
 grep -qx "OnCalendar=\*-\*-\* \*:03/5:00" "${XDG_CONFIG_HOME}/systemd/user/lego-catawiki-scan-lego-arbitrage.timer" \
   || fail "--interval not applied"
 
 make_sandbox installer_generates_token_and_notes_missing_setup
-export DB_TOKEN="" DB_URLS="" DB_FREQUENCY="off"
+export API_TOKEN="" DB_URLS="" DB_FREQUENCY="off"
 run_installer
 [[ "${STATUS}" == "0" ]] || fail "installer failed (${STATUS}): ${OUTPUT}"
 token_len="$(sed -n 's/^LEGO_REMOTE_SCAN_TOKEN=//p' "${CONFIG}" | tr -d '\n' | wc -c)"
 [[ "${token_len}" == "43" ]] || fail "generated token has ${token_len} characters, expected 43"
 grep -q "^LEGO_REMOTE_SCAN_TOKEN=[A-Za-z0-9_-]*$" "${CONFIG}" || fail "generated token is not URL-safe"
-[[ "${OUTPUT}" == *"no remote_scan_token yet"* ]] || fail "missing token warning: ${OUTPUT}"
+[[ "${OUTPUT}" == *"no REMOTE_SCAN_TOKEN yet"* ]] || fail "missing token warning: ${OUTPUT}"
 [[ "${OUTPUT}" == *"catawiki_scan_urls is empty"* ]] || fail "missing URL note"
 [[ "${OUTPUT}" == *"catawiki_scan_frequency is off"* ]] || fail "missing frequency note"
 grep -q "enable --now lego-catawiki-scan-lego-arbitrage.timer" "${SYSTEMCTL_LOG}" || fail "timer not enabled"
 
-make_sandbox installer_import_without_db_token_fails
-export DB_TOKEN="short"
+make_sandbox installer_import_without_server_token_fails
+export API_TOKEN="short"
 run_installer --import-token --no-start
 [[ "${STATUS}" == "1" ]] || fail "expected exit 1 when the app has no usable token, got ${STATUS}"
 
