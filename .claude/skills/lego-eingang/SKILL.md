@@ -27,6 +27,11 @@ Zweiter Weg ins Inventar neben der Foto-first-Anlage in der App. Spec: `docs/sup
    - Eigene Anzeigen lesen: Kleinanzeigen „Meine Anzeigen" und eBay-Verkäufercockpit im Browser. Nur lesen.
 4. **Tabelle vorlegen**: je Artikel Bezeichnung, Warengruppe, Zustand, Menge, Anzahl Fotos, schon im Inventar, schon inseriert, geplante Aktion. Abweichungen und Unsicherheiten ausdrücklich nennen.
 5. **Nach Freigabe importieren**: `manifest.json` schreiben, Fotos daneben legen — bei Lego-Artikeln die Fotodateien wenn möglich nach der Setnummer benennen (z.B. `75893.jpg` statt `PXL_...jpg`), das macht den Posten in der Foto-Ablage auf Anhieb erkennbar — Sicherungs-Dump ziehen, Probelauf, dann `--apply`.
+   **Freistellen (Lego, vor dem Probelauf):** Nachdem Manifest und Fotos im Import-Verzeichnis liegen, die Fotos vorn/hinten lokal freistellen (Ticket #43, kein externer Dienst):
+   ```
+   cd backend && uv run --no-project --with "rembg[cpu]==2.0.95" --with pillow python -m app.tools.freistellen ../Eingang/import/<Datum> --manifest
+   ```
+   Legt je Foto `<name>_frei.png` (transparent) und `<name>_weiss.jpg` (weißer Grund) neben das Original und setzt die weißen Fassungen vorne in die Fotoliste des Postens, die Originale bleiben dahinter. EAN-Fotos (`ean` im Dateinamen oder `--ohne <datei>`) bleiben unverändert. Rechenzeit auf victus etwa 14 s je Foto, bis 8 GB RAM; der erste Lauf lädt das Modell einmalig (928 MB). Jede weiße Fassung ansehen, bevor importiert wird; ein „Pruefen:“-Hinweis heißt meist Fensterkarton mit verlorener Verpackung; solche Fotos trägt das Tool nicht ein. Eine von Hand verworfene Fassung und **Schadensfotos** (aufgerissener Karton, Druckstellen) per `--ohne <datei>` ausschließen: Das Modell schneidet beschädigte Kanten teils mit weg, ohne zu warnen. Mehr als 8 Fotos je Posten nimmt der Import nicht an, das Tool lässt die Liste dann unverändert und warnt.
    Bestätigte Dubletten (schon im Inventar oder schon inseriert) bekommen keinen Manifest-Eintrag; ihre Fotos trotzdem aus `Eingang/neu` wegräumen (`mark_processed` + Verschieben nach `Eingang/verarbeitet/<Datum>-dubletten/`), sonst sichtet sie der nächste Durchgang wieder mit.
 6. **Nachhalten**: Ergebnis gegen das Manifest prüfen (Summary nennt `created`, `skipped`, `photos`, `listings`), dann abschließen:
    ```
