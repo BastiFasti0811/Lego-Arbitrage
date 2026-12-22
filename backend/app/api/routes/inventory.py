@@ -929,17 +929,16 @@ async def mark_as_sold(
 
 @router.post("/{item_id}/split", response_model=InventoryResponse)
 async def split_inventory_item(item_id: int, data: SplitRequest, session: AsyncSession = Depends(get_session)):
-    """Teilt einen Posten (quantity 3 -> 2+1). Listings bleiben beim Original."""
+    """Teilt einen Posten (quantity 3 -> 2+1). Listings bleiben beim Original.
+
+    Kaufpreis und Versand gelten pro Stueck und bleiben auf beiden Teilen gleich.
+    """
     item = await _get_item(item_id, session)
     if item.status == InventoryStatus.SOLD.value:
         raise HTTPException(status_code=400, detail="Verkaufte Artikel lassen sich nicht teilen")
     quantity = item.quantity or 1
     if not 1 <= data.split_quantity < quantity:
         raise HTTPException(status_code=400, detail=f"split_quantity muss zwischen 1 und {quantity - 1} liegen")
-
-    (new_buy, new_ship), (rest_buy, rest_ship) = prorate_purchase(
-        item.buy_price, item.buy_shipping or 0.0, quantity, data.split_quantity
-    )
 
     new_item = InventoryItem(
         item_type=item.item_type,
@@ -949,8 +948,8 @@ async def split_inventory_item(item_id: int, data: SplitRequest, session: AsyncS
         search_query=item.search_query,
         theme=item.theme,
         image_url=item.image_url,
-        buy_price=new_buy,
-        buy_shipping=new_ship,
+        buy_price=item.buy_price,
+        buy_shipping=item.buy_shipping or 0.0,
         buy_date=item.buy_date,
         buy_platform=item.buy_platform,
         buy_url=item.buy_url,
@@ -979,8 +978,6 @@ async def split_inventory_item(item_id: int, data: SplitRequest, session: AsyncS
             session.add(InventoryPhoto(item_id=new_item.id, **payload))
 
         item.quantity = quantity - data.split_quantity
-        item.buy_price = rest_buy
-        item.buy_shipping = rest_ship
         _recalculate_unrealized_metrics(new_item)
         _recalculate_unrealized_metrics(item)
         await session.commit()
@@ -1022,15 +1019,19 @@ async def portfolio_summary(session: AsyncSession = Depends(get_session)):
     now = datetime.now(UTC)
 
     priced_holding = [i for i in holding if i.buy_price is not None]
-    total_invested = sum(i.buy_price + (i.buy_shipping or 0) for i in priced_holding)
+    # Kaufkosten und Marktwert gelten pro Stueck, die Summen fuer den ganzen Bestand.
+    total_invested = sum((i.buy_price + (i.buy_shipping or 0)) * (i.quantity or 1) for i in priced_holding)
     current_value = sum(
-        i.current_market_price
-        if i.current_market_price is not None
-        else (i.buy_price + (i.buy_shipping or 0)) if i.buy_price is not None else 0
+        (
+            i.current_market_price
+            if i.current_market_price is not None
+            else (i.buy_price + (i.buy_shipping or 0)) if i.buy_price is not None else 0
+        )
+        * (i.quantity or 1)
         for i in holding
     )
     unrealized = current_value - total_invested - sum(
-        i.current_market_price or 0 for i in holding if i.buy_price is None
+        (i.current_market_price or 0) * (i.quantity or 1) for i in holding if i.buy_price is None
     )
 
     return PortfolioSummary(
@@ -1255,25 +1256,6 @@ def _cleanup_photo_dir(item_id: int) -> None:
     photo_dir = _photo_dir(item_id)
     if photo_dir.exists() and not any(photo_dir.iterdir()):
         photo_dir.rmdir()
-
-
-def prorate_purchase(
-    buy_price: float | None, buy_shipping: float, quantity: int, split_quantity: int
-) -> tuple[tuple[float | None, float], tuple[float | None, float]]:
-    """Teilt Kaufkosten eines Postens exakt auf: (neuer Posten, Rest-Posten).
-
-    Kaufpreis/Versand sind Zeilen-Gesamtwerte; der Rest wird als Differenz
-    gerechnet, nie separat gerundet — die Summe bleibt centgenau erhalten.
-    """
-    def _split_total(total: float) -> tuple[float, float]:
-        part = round(total * split_quantity / quantity, 2)
-        return part, round(total - part, 2)
-
-    new_ship, rest_ship = _split_total(buy_shipping)
-    if buy_price is None:
-        return (None, new_ship), (None, rest_ship)
-    new_price, rest_price = _split_total(buy_price)
-    return (new_price, new_ship), (rest_price, rest_ship)
 
 
 def copy_item_photos(photos, source_dir: Path, target_dir: Path) -> list[dict]:

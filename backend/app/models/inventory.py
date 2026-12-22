@@ -48,6 +48,7 @@ class InventoryItem(Base):
     set_name: Mapped[str] = mapped_column(String(300), nullable=False)
     theme: Mapped[str | None] = mapped_column(String(100))
     image_url: Mapped[str | None] = mapped_column(Text)
+    # buy_price und buy_shipping gelten pro Stueck, nicht fuer die ganze Menge.
     # Dachbodenfunde haben keinen Kaufpreis; Rechnungen ueberspringen sie dann.
     buy_price: Mapped[float | None] = mapped_column(Float)
     buy_shipping: Mapped[float] = mapped_column(Float, default=0.0)
