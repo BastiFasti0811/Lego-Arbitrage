@@ -188,6 +188,16 @@ export const api = {
   getSet: (setNumber) => request(`/sets/${setNumber}`),
 
   // Inventory
+  // Google-Fotos-Picker (#42)
+  googlePhotosStatus: () => request("/google-photos/status"),
+  googlePhotosAuthStart: () => request("/google-photos/auth/start", { method: "POST" }),
+  googlePhotosAuthComplete: (callbackUrl) =>
+    request("/google-photos/auth/complete", { method: "POST", body: JSON.stringify({ callback_url: callbackUrl }) }),
+  googlePhotosCreateSession: () => request("/google-photos/session", { method: "POST" }),
+  googlePhotosPoll: () => request("/google-photos/session"),
+  googlePhotosImport: () => request("/google-photos/session/import", { method: "POST" }),
+  googlePhotosCancel: () => request("/google-photos/session", { method: "DELETE" }),
+
   listInventory: (params = {}) => request(`/inventory/?${new URLSearchParams(params)}`),
   listPlatforms: () => request("/inventory/platforms"),
   addInventory: (data) => request("/inventory/", { method: "POST", body: JSON.stringify(data) }),

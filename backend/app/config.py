@@ -188,6 +188,20 @@ class Settings(BaseSettings):
     inventory_photo_max_dimension: int = 1600
     inventory_photo_jpeg_quality: int = 82
 
+    # ── Google-Fotos-Picker (Ticket #42, Anleitung docs/google-fotos-picker.md) ──
+    # Client-ID und -Secret legt Sebastian in der Google Cloud Console an; sie
+    # stehen nur in backend/.env (0600). Ohne beide bleibt die Funktion aus.
+    google_photos_client_id: str | None = None
+    google_photos_client_secret: str | None = None
+    # Muss exakt so beim OAuth-Client eingetragen sein. Google erlaubt fuer
+    # Web-Clients ohne HTTPS nur localhost, keine LAN-IP.
+    google_photos_redirect_uri: str = "http://localhost/lego/api/google-photos/auth/callback"
+    # Wohin der Browser nach der Anmeldung zurueckspringt (Frontend-Pfad).
+    google_photos_return_path: str = Field(default="/lego/inventar", pattern=r"^/([^/\s]\S*)?$")
+    # Eingang/neu im Container (docker-compose.prod.yml bindet ihn ein) und der
+    # Ledger der schon geladenen Google-IDs (unter MEDIA_ROOT, nicht im Eingang).
+    eingang_neu_dir: Path | None = None
+
     # ── Scheduling ───────────────────────────────────────
     scrape_interval_hours: int = 6  # How often to run full scrape
     analysis_interval_minutes: int = 30  # How often to analyze new offers

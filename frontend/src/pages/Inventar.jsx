@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import ListingManager from "../components/ListingManager";
+import GooglePhotosModal from "../components/GooglePhotosModal";
 import PhotoFirstModal from "../components/PhotoFirstModal";
 import InventoryAddDialog from "../components/inventory/InventoryAddDialog";
 import InventoryDetail, { InventorySellDialog } from "../components/inventory/InventoryDetail";
@@ -29,6 +30,17 @@ export default function Inventar() {
   const [sellPlatform, setSellPlatform] = useState("");
   const [addModal, setAddModal] = useState(false);
   const [photoFirstModal, setPhotoFirstModal] = useState(false);
+  // Rueckkehr vom Google-Login: ?gfotos=verbunden|fehler oeffnet den Dialog wieder.
+  const [googlePhotos, setGooglePhotos] = useState(() => {
+    const value = new URLSearchParams(window.location.search).get("gfotos");
+    return value ? { result: value } : null;
+  });
+  useEffect(() => {
+    if (!googlePhotos?.result) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("gfotos");
+    window.history.replaceState(window.history.state, "", url);
+  }, [googlePhotos]);
   const [editModal, setEditModal] = useState(null);
   const [editForm, setEditForm] = useState({});
   const [lookupLoading, setLookupLoading] = useState(false);
@@ -369,6 +381,7 @@ export default function Inventar() {
         goalProgress={goalProgress}
         cockpit={cockpit}
         onPhotoFirst={() => setPhotoFirstModal(true)}
+        onGooglePhotos={() => setGooglePhotos({ result: null })}
         onAdd={openAddModal}
         onShowWithoutPhoto={() => showOnly({ type: "LEGO", photo: "without" })}
         onShowReady={() => showOnly({ listing: "ready" })}
@@ -479,6 +492,10 @@ export default function Inventar() {
             queryClient.invalidateQueries({ queryKey: ["portfolio"] });
           }}
         />
+      )}
+
+      {googlePhotos && (
+        <GooglePhotosModal connectResult={googlePhotos.result} onClose={() => setGooglePhotos(null)} />
       )}
 
       {photoFirstModal && (

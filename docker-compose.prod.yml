@@ -47,6 +47,8 @@ services:
       DATABASE_URL_SYNC: postgresql+psycopg://${POSTGRES_USER:-lego}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-lego_arbitrage}
       REDIS_URL: redis://redis:6379/0
       MEDIA_ROOT: /data
+      # Google-Fotos-Picker (#42) schreibt hierher, /lego-eingang liest dort.
+      EINGANG_NEU_DIR: /eingang/neu
     depends_on:
       postgres:
         condition: service_healthy
@@ -64,6 +66,9 @@ services:
       retries: 5
     volumes:
       - ${DATA_ROOT}/media:/data
+      # Nur Eingang/neu, nicht der ganze Eingang. Pflicht, damit Fotos nicht
+      # still in einem frisch angelegten Ordner unter /srv landen.
+      - ${EINGANG_NEU_ROOT:?EINGANG_NEU_ROOT fehlt in .env.prod, siehe docs/google-fotos-picker.md}:/eingang/neu
     restart: unless-stopped
 
   worker:

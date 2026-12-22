@@ -17,6 +17,7 @@ from app.api.routes import (
     cockpit,
     feedback,
     goals,
+    google_photos,
     inventory,
     listings,
     posting_jobs,
@@ -85,7 +86,11 @@ app.add_middleware(
 # Logout ist offen: Es kann nur die Session beenden, deren ID der Aufrufer
 # ohnehin schon hat, und muss das Browser-Cookie auch dann loeschen, wenn
 # Redis gerade nicht antwortet (die Middleware wuerde dann 401 liefern).
-PUBLIC_PATHS = {"/api/auth/login", "/api/auth/logout", "/health", "/"}
+# Der Google-Fotos-Callback (#42) kommt per Weiterleitung auf localhost zurueck;
+# ist die App unter der LAN-IP eingeloggt, fehlt dort das Cookie. Er schuetzt
+# sich ueber den einmaligen `state`, den nur ein eingeloggter Aufruf erzeugt.
+GOOGLE_PHOTOS_CALLBACK = "/api/google-photos/auth/callback"
+PUBLIC_PATHS = {"/api/auth/login", "/api/auth/logout", "/health", "/", GOOGLE_PHOTOS_CALLBACK}
 DOCS_PATHS = {"/docs", "/openapi.json"}
 RUNNER_PATH_PREFIX = "/api/remote-scan/runner/"
 
@@ -147,6 +152,7 @@ app.include_router(feedback.router, prefix="/api/feedback", tags=["Feedback"])
 app.include_router(inventory.router, prefix="/api/inventory", tags=["Inventory"])
 app.include_router(cockpit.router, prefix="/api/inventory", tags=["Inventory"])
 app.include_router(goals.router, prefix="/api/goals", tags=["Goals"])
+app.include_router(google_photos.router, prefix="/api/google-photos", tags=["Google Fotos"])
 app.include_router(listings.router, prefix="/api/inventory", tags=["Listings"])
 app.include_router(listings.overview_router, prefix="/api/listings", tags=["Listings"])
 app.include_router(posting_jobs.router, prefix="/api/inventory", tags=["Listings"])
