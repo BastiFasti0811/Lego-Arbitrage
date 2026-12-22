@@ -24,7 +24,7 @@ from app.services.google_photos import (
     import_items,
     load_ledger,
     parse_callback_url,
-    target_name,
+    target_stem,
 )
 
 CONFIG = OAuthConfig(
@@ -59,6 +59,9 @@ class FakeGoogle:
         self.sessions_deleted: list[str] = []
         self.downloads: list[str] = []
         self.fail_download: set[str] = set()
+        # Content-Type je Foto-ID (Standard image/jpeg) und Netzwerkfehler je Endpunkt.
+        self.content_types: dict[str, str] = {}
+        self.timeout_on: set[str] = set()
         self.token_scope = SCOPE
         self.token_status = 200
         self.requests: list[httpx.Request] = []
@@ -66,6 +69,8 @@ class FakeGoogle:
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         url = request.url
+        if f"{request.method} {url.path}" in self.timeout_on or url.host in self.timeout_on:
+            raise httpx.ReadTimeout("simuliert", request=request)
         if url.host == "oauth2.googleapis.com":
             form = parse_qs(request.content.decode())
             assert form["grant_type"] == ["authorization_code"]
@@ -114,7 +119,8 @@ class FakeGoogle:
             if item_id in self.fail_download:
                 return httpx.Response(500)
             self.downloads.append(item_id)
-            return httpx.Response(200, content=f"JPEG-{item_id}".encode())
+            mime = self.content_types.get(item_id, "image/jpeg")
+            return httpx.Response(200, content=f"JPEG-{item_id}".encode(), headers={"content-type": mime})
         return httpx.Response(404)
 
     def client(self) -> PickerClient:
@@ -207,12 +213,50 @@ async def test_expired_token_maps_to_401_error():
 # ── Download ────────────────────────────────────────────────────
 
 
-def test_target_name_is_safe_and_sorted_by_capture_time():
+def test_target_stem_is_safe_and_sorted_by_capture_time():
     item = _photo("x", "../../etc/pass wd.JPG")
-    assert target_name(item) == "gfotos_20261222_101500_pass_wd.jpg"
+    assert target_stem(item) == "gfotos_20261222_101500_pass_wd"
     no_name = _photo("y")
     no_name["mediaFile"]["filename"] = ""
-    assert target_name(no_name).endswith("_foto.jpg")
+    assert target_stem(no_name).endswith("_foto")
+
+
+async def test_suffix_comes_from_content_type_not_from_original_name(tmp_path: Path):
+    items = [_photo("a", "IMG_1.HEIC"), _photo("b", "IMG_2.jpg")]
+    fake = FakeGoogle(items)
+    fake.content_types = {"b": "image/heic"}
+    summary = await import_items(fake.client(), TOKEN, items, tmp_path, tmp_path / "l.json")
+    assert summary.downloaded == ["gfotos_20261222_101500_IMG_1.jpg", "gfotos_20261222_101500_IMG_2.heic"]
+    assert summary.unsupported == ["gfotos_20261222_101500_IMG_2.heic"]
+
+
+async def test_html_with_status_200_is_not_stored_as_photo(tmp_path: Path):
+    items = [_photo("a")]
+    fake = FakeGoogle(items)
+    fake.content_types = {"a": "text/html; charset=utf-8"}
+    summary = await import_items(fake.client(), TOKEN, items, tmp_path, tmp_path / "l.json")
+    assert summary.downloaded == [] and summary.failed == ["PXL_20261222_101500.jpg"]
+    assert list(tmp_path.glob("gfotos_*")) == [] and not list(tmp_path.glob(".*.part"))
+    assert load_ledger(tmp_path / "l.json") == {}
+
+
+async def test_network_error_during_download_counts_as_failed(tmp_path: Path):
+    items = [_photo("a")]
+    fake = FakeGoogle(items)
+    fake.timeout_on = {"lh3.googleusercontent.com"}
+    summary = await import_items(fake.client(), TOKEN, items, tmp_path, tmp_path / "l.json")
+    assert summary.failed and summary.downloaded == []
+
+
+async def test_network_errors_become_google_photos_errors():
+    fake = FakeGoogle()
+    fake.timeout_on = {"oauth2.googleapis.com", "photospicker.googleapis.com"}
+    with pytest.raises(GooglePhotosError) as token_error:
+        await fake.client().exchange_code("code-1")
+    assert token_error.value.status_code == 502
+    with pytest.raises(GooglePhotosError) as api_error:
+        await fake.client().create_session(TOKEN)
+    assert api_error.value.status_code == 502
 
 
 async def test_import_downloads_originals_once_and_skips_videos(tmp_path: Path):
@@ -390,7 +434,45 @@ def test_google_routes_are_behind_auth_and_origin_guard():
     assert cross.status_code == 403
 
 
-def test_ledger_is_json_outside_eingang(wired):
-    assert routes.ledger_path().parent.name == "google-fotos"
-    assert "Eingang" not in str(routes.ledger_path())
-    json.dumps({})  # Ledger-Format ist JSON (siehe load_ledger)
+async def test_ledger_is_json_outside_eingang(wired):
+    fake, neu = wired
+    await _connect()
+    await routes.create_session()
+    fake.media_items_set = True
+    await routes.import_session()
+    ledger = routes.ledger_path()
+    assert ledger.parent.name == "google-fotos" and not ledger.is_relative_to(neu.parent)
+    assert set(json.loads(ledger.read_text(encoding="utf-8"))) == {"a", "b", "c"}
+
+
+async def test_timeout_on_session_delete_after_import_still_reports_success(wired):
+    fake, neu = wired
+    await _connect()
+    await routes.create_session()
+    fake.media_items_set = True
+    fake.timeout_on = {"DELETE /v1/sessions/sess-1"}
+    result = await routes.import_session()
+    assert result.downloaded == 3 and len(list(neu.iterdir())) == 3
+    assert (await routes.status()).session_id is None
+
+
+async def test_timeout_on_token_exchange_redirects_with_error(wired):
+    fake, _ = wired
+    start = await routes.auth_start()
+    state = parse_qs(urlsplit(start.auth_url).query)["state"][0]
+    fake.timeout_on = {"oauth2.googleapis.com"}
+    response = await routes.auth_callback(code="code-1", state=state)
+    assert response.status_code == 303 and response.headers["location"].endswith("gfotos=fehler")
+
+
+def test_access_log_hides_callback_query():
+    import logging
+
+    from app.logging_setup import OAuthCallbackQueryFilter
+
+    record = logging.LogRecord(
+        "uvicorn.access", logging.INFO, __file__, 1, '%s - "%s %s HTTP/%s" %d',
+        ("1.2.3.4:5", "GET", "/api/google-photos/auth/callback?state=s&code=geheim", "1.1", 303), None,
+    )
+    OAuthCallbackQueryFilter().filter(record)
+    assert "geheim" not in record.getMessage() and "/auth/callback?<redacted>" in record.getMessage()

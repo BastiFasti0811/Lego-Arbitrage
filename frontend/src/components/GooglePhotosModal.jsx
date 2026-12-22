@@ -20,8 +20,16 @@ export default function GooglePhotosModal({ onClose, connectResult }) {
   const [callbackUrl, setCallbackUrl] = useState("");
   const pollTimer = useRef(null);
   const pollDeadline = useRef(0);
+  // Abbruch-Flag: clearTimeout erreicht einen Poll nicht, der gerade auf die
+  // API wartet. Nach jedem await wird deshalb hier nachgesehen.
+  const stopped = useRef(false);
 
-  useEffect(() => () => clearTimeout(pollTimer.current), []);
+  const stopPolling = () => {
+    stopped.current = true;
+    clearTimeout(pollTimer.current);
+  };
+
+  useEffect(() => () => stopPolling(), []);
 
   const refreshStatus = () => queryClient.invalidateQueries({ queryKey: ["googlePhotos", "status"] });
 
@@ -54,15 +62,21 @@ export default function GooglePhotosModal({ onClose, connectResult }) {
 
   const importNow = () =>
     run(async () => {
-      const summary = await api.googlePhotosImport();
-      setResult(summary);
-      setWaiting(false);
-      refreshStatus();
+      stopPolling();
+      try {
+        setResult(await api.googlePhotosImport());
+      } finally {
+        // Auch bei einem Fehler: sonst wartet der Dialog ewig und
+        // "Offene Auswahl jetzt laden" bleibt verborgen.
+        setWaiting(false);
+        refreshStatus();
+      }
     });
 
   const poll = async () => {
     try {
       const session = await api.googlePhotosPoll();
+      if (stopped.current) return;
       if (session.media_items_set) {
         await importNow();
         return;
@@ -75,6 +89,7 @@ export default function GooglePhotosModal({ onClose, connectResult }) {
       const seconds = Math.max(session.poll_interval_seconds || MIN_POLL_SECONDS, MIN_POLL_SECONDS);
       pollTimer.current = setTimeout(poll, seconds * 1000);
     } catch (err) {
+      if (stopped.current) return;
       setWaiting(false);
       setError(err.message);
       refreshStatus();
@@ -83,6 +98,7 @@ export default function GooglePhotosModal({ onClose, connectResult }) {
 
   const startWaiting = () => {
     setWaiting(true);
+    stopped.current = false;
     pollDeadline.current = Date.now() + MAX_POLL_MINUTES * 60 * 1000;
     clearTimeout(pollTimer.current);
     pollTimer.current = setTimeout(poll, MIN_POLL_SECONDS * 1000);
@@ -107,7 +123,7 @@ export default function GooglePhotosModal({ onClose, connectResult }) {
 
   const cancel = () =>
     run(async () => {
-      clearTimeout(pollTimer.current);
+      stopPolling();
       setWaiting(false);
       await api.googlePhotosCancel();
       refreshStatus();
@@ -118,7 +134,12 @@ export default function GooglePhotosModal({ onClose, connectResult }) {
       <div className="bg-bg-card border border-border rounded-xl p-6 w-full max-w-xl my-6">
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-bold text-text-primary">Fotos aus Google Fotos</h2>
-          <button onClick={onClose} className="text-text-secondary hover:text-text-primary text-sm">
+          <button
+            onClick={() => {
+              stopPolling();
+              onClose();
+            }}
+            className="text-text-secondary hover:text-text-primary text-sm">
             Schließen
           </button>
         </div>
@@ -213,7 +234,7 @@ export default function GooglePhotosModal({ onClose, connectResult }) {
                 </div>
               </div>
             )}
-            {!waiting && status.session_id && !result && (
+            {!waiting && status.session_id && (!result || result.failed.length > 0) && (
               <button onClick={importNow} disabled={busy} className="text-lego-blue text-sm underline">
                 Offene Auswahl jetzt laden
               </button>
@@ -229,6 +250,11 @@ export default function GooglePhotosModal({ onClose, connectResult }) {
             </p>
             {result.duplicates > 0 && <p className="text-text-secondary">{result.duplicates} schon früher geladen, übersprungen.</p>}
             {result.skipped_videos > 0 && <p className="text-text-secondary">{result.skipped_videos} Videos ausgelassen.</p>}
+            {result.unsupported?.length > 0 && (
+              <p className="text-red-400">
+                HEIC kann /lego-eingang nicht lesen: {result.unsupported.join(", ")}. Bitte als JPEG exportieren.
+              </p>
+            )}
             {result.failed.length > 0 && (
               <p className="text-red-400">
                 Nicht geladen: {result.failed.join(", ")}. „Offene Auswahl jetzt laden“ holt den Rest.

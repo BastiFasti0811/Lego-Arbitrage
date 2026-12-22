@@ -103,6 +103,7 @@ class ImportResponse(BaseModel):
     duplicates: int
     skipped_videos: int
     failed: list[str]
+    unsupported: list[str] = []
 
 
 def _eingang_ready() -> bool:

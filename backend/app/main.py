@@ -31,7 +31,7 @@ from app.api.routes import settings as settings_routes
 from app.api.routes.auth import COOKIE_NAME, verify_cookie
 from app.config import settings
 from app.health import CHECK_OK, run_health_checks
-from app.logging_setup import quiet_http_client_loggers
+from app.logging_setup import quiet_http_client_loggers, redact_access_log
 from app.models import Base, engine
 from app.notifications.telegram_callbacks import poll_callbacks
 from app.security.origin_guard import is_allowed_write
@@ -39,6 +39,7 @@ from app.security.origin_guard import is_allowed_write
 # Beim Start des API-Prozesses: httpx loggt sonst jede URL auf INFO, darunter
 # api.telegram.org/bot<TOKEN>/... (siehe app/logging_setup.py).
 quiet_http_client_loggers()
+redact_access_log()
 
 logger = structlog.get_logger()
 

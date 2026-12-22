@@ -84,4 +84,54 @@ describe("GooglePhotosModal", () => {
     expect(screen.getByText(/1 schon früher geladen/)).toBeInTheDocument();
     open.mockRestore();
   });
+
+  it("bietet nach einem Teilfehler das Nachladen an", async () => {
+    api.googlePhotosStatus.mockResolvedValue({ ...READY, session_id: "s1", picker_uri: "u" });
+    api.googlePhotosImport
+      .mockResolvedValueOnce({ downloaded: 2, files: ["a", "b"], duplicates: 0, skipped_videos: 0, failed: ["c.jpg"], unsupported: [] })
+      .mockResolvedValueOnce({ downloaded: 1, files: ["c"], duplicates: 2, skipped_videos: 0, failed: [], unsupported: [] });
+    renderModal();
+    await userEvent.click(await screen.findByRole("button", { name: "Offene Auswahl jetzt laden" }));
+    expect(await screen.findByText(/Nicht geladen: c.jpg/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Offene Auswahl jetzt laden" }));
+    expect(await screen.findByText(/1 Foto in Eingang\/neu geladen/)).toBeInTheDocument();
+    expect(api.googlePhotosImport).toHaveBeenCalledTimes(2);
+  });
+
+  it("haengt nicht, wenn der Import mit Fehler antwortet", async () => {
+    api.googlePhotosStatus.mockResolvedValue({ ...READY, session_id: "s1", picker_uri: "u" });
+    api.googlePhotosCreateSession.mockResolvedValue({ session_id: "s1", picker_uri: "u", media_items_set: false });
+    api.googlePhotosPoll.mockResolvedValue({ session_id: "s1", picker_uri: "u", media_items_set: true });
+    api.googlePhotosImport.mockRejectedValueOnce(new Error("Google Fotos ist gerade nicht erreichbar."));
+    const open = vi.spyOn(window, "open").mockReturnValue({ location: { href: "" }, close: vi.fn() });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderModal();
+    await userEvent.click(await screen.findByRole("button", { name: "Fotos auswählen" }));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await screen.findByText(/nicht erreichbar/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Offene Auswahl jetzt laden" })).toBeInTheDocument();
+    expect(screen.queryByText(/Wähle im Google-Fotos-Tab/)).not.toBeInTheDocument();
+    open.mockRestore();
+  });
+
+  it("pollt nach dem Schliessen nicht weiter, auch wenn ein Poll unterwegs war", async () => {
+    api.googlePhotosStatus.mockResolvedValue(READY);
+    api.googlePhotosCreateSession.mockResolvedValue({ session_id: "s1", picker_uri: "u", media_items_set: false });
+    let finishPoll;
+    api.googlePhotosPoll.mockImplementation(() => new Promise((resolve) => { finishPoll = resolve; }));
+    const open = vi.spyOn(window, "open").mockReturnValue({ location: { href: "" }, close: vi.fn() });
+    const onClose = vi.fn();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderModal({ onClose });
+    await userEvent.click(await screen.findByRole("button", { name: "Fotos auswählen" }));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(api.googlePhotosPoll).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("button", { name: "Schließen" }));
+    finishPoll({ session_id: "s1", picker_uri: "u", media_items_set: true });
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(onClose).toHaveBeenCalled();
+    expect(api.googlePhotosImport).not.toHaveBeenCalled();
+    expect(api.googlePhotosPoll).toHaveBeenCalledTimes(1);
+    open.mockRestore();
+  });
 });

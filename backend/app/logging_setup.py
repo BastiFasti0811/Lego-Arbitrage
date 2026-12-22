@@ -103,3 +103,25 @@ def quiet_http_client_loggers() -> None:
         logging.getLogger(name).setLevel(logging.WARNING)
     _install_token_redaction()
     _install_stdlib_redaction()
+
+
+class OAuthCallbackQueryFilter(logging.Filter):
+    """Schwaerzt die Query des Google-Fotos-Callbacks (#42) im uvicorn-Access-Log.
+
+    Dort stehen `code` und `state`. Der Code gilt einmal und ist ohne
+    Client-Secret wertlos, gehoert aber trotzdem nicht ins Log."""
+
+    PATH = "/google-photos/auth/callback?"
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str) and self.PATH in args[2]:
+            path = args[2].split("?", 1)[0] + "?<redacted>"
+            record.args = (*args[:2], path, *args[3:])
+        return True
+
+
+def redact_access_log() -> None:
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, OAuthCallbackQueryFilter) for f in access.filters):
+        access.addFilter(OAuthCallbackQueryFilter())

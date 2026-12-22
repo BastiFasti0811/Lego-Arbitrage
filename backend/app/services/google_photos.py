@@ -54,6 +54,8 @@ _MIME_SUFFIX = {
     "image/heic": ".heic",
     "image/heif": ".heif",
 }
+# eingang_prepare (PHOTO_SUFFIXES) liest diese Formate nicht.
+_NOT_PREPARABLE = {".heic", ".heif"}
 _UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -165,13 +167,20 @@ class PickerClient:
             "redirect_uri": self._config.redirect_uri,
             "grant_type": "authorization_code",
         }
-        async with self._client() as client:
-            response = await client.post(TOKEN_ENDPOINT, data=data)
+        try:
+            async with self._client() as client:
+                response = await client.post(TOKEN_ENDPOINT, data=data)
+        except httpx.HTTPError as exc:
+            logger.warning("google_photos.token_exchange_unreachable", error=type(exc).__name__)
+            raise GooglePhotosError("Google ist gerade nicht erreichbar. Bitte erneut verbinden.") from exc
         if response.status_code != 200:
             # Den Body nicht loggen: Er kann bei Fehlkonfiguration Details zum Client enthalten.
             logger.warning("google_photos.token_exchange_failed", status=response.status_code)
             raise GooglePhotosError("Google hat die Anmeldung abgelehnt. Bitte erneut verbinden.", status_code=400)
-        payload = response.json()
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise GooglePhotosError("Google hat eine unlesbare Antwort geliefert.") from exc
         granted = set(str(payload.get("scope", "")).split())
         if SCOPE not in granted:
             raise GooglePhotosError("Zugriff auf die Google-Fotos-Auswahl wurde nicht erteilt.", status_code=400)
@@ -181,10 +190,14 @@ class PickerClient:
         return token, int(payload.get("expires_in", 3600))
 
     async def _api(self, method: str, path: str, token: str, **kwargs) -> dict:
-        async with self._client() as client:
-            response = await client.request(
-                method, f"{PICKER_API}{path}", headers={"Authorization": f"Bearer {token}"}, **kwargs
-            )
+        try:
+            async with self._client() as client:
+                response = await client.request(
+                    method, f"{PICKER_API}{path}", headers={"Authorization": f"Bearer {token}"}, **kwargs
+                )
+        except httpx.HTTPError as exc:
+            logger.warning("google_photos.api_unreachable", path=path.split("?")[0], error=type(exc).__name__)
+            raise GooglePhotosError("Google Fotos ist gerade nicht erreichbar. Bitte erneut versuchen.") from exc
         if response.status_code == 401:
             raise GooglePhotosError("Google-Anmeldung abgelaufen. Bitte neu verbinden.", status_code=401)
         if response.status_code == 429:
@@ -192,7 +205,12 @@ class PickerClient:
         if response.status_code >= 400:
             logger.warning("google_photos.api_error", path=path.split("?")[0], status=response.status_code)
             raise GooglePhotosError(f"Google-Fotos-API antwortet mit {response.status_code}.")
-        return response.json() if response.content else {}
+        if not response.content:
+            return {}
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise GooglePhotosError("Google Fotos hat eine unlesbare Antwort geliefert.") from exc
 
     async def create_session(self, token: str) -> dict:
         return await self._api("POST", "/sessions", token, json={})
@@ -216,9 +234,14 @@ class PickerClient:
             if not page_token:
                 return items
 
-    async def download(self, token: str, base_url: str, target: Path) -> int:
-        """Original (`=d`) nach `target` laden, atomar ueber eine Temp-Datei."""
-        partial = target.with_name(f".{target.name}.part")
+    async def download(self, token: str, base_url: str, target_dir: Path, stem: str) -> Path:
+        """Original (`=d`) nach `target_dir/<stem><Endung>` laden.
+
+        Die Endung kommt aus dem Content-Type der Antwort, nicht aus dem
+        Originalnamen: Liefert Google zu `IMG.HEIC` JPEG-Bytes, wird es `.jpg`.
+        Nur `image/*` wird angenommen (eine HTML-Fehlerseite mit 200 nicht).
+        Atomar ueber eine Temp-Datei; ein Netzwerkfehler wird GooglePhotosError."""
+        partial = target_dir / f".{stem}.part"
         written = 0
         try:
             async with self._client(timeout=DOWNLOAD_TIMEOUT, follow_redirects=True) as client:
@@ -227,6 +250,10 @@ class PickerClient:
                 ) as response:
                     if response.status_code != 200:
                         raise GooglePhotosError(f"Download abgelehnt ({response.status_code}).")
+                    mime = response.headers.get("content-type", "").split(";")[0].strip().lower()
+                    suffix = _MIME_SUFFIX.get(mime)
+                    if suffix is None:
+                        raise GooglePhotosError(f"Kein Foto geliefert ({mime or 'ohne Typ'}).")
                     with open(partial, "wb") as handle:
                         async for chunk in response.aiter_bytes():
                             handle.write(chunk)
@@ -234,10 +261,13 @@ class PickerClient:
             if written == 0:
                 raise GooglePhotosError("Google hat eine leere Datei geliefert.")
             os.chmod(partial, 0o644)
+            target = _free_path(target_dir / f"{stem}{suffix}")
             partial.replace(target)
+        except httpx.HTTPError as exc:
+            raise GooglePhotosError(f"Download unterbrochen ({type(exc).__name__}).") from exc
         finally:
             partial.unlink(missing_ok=True)
-        return written
+        return target
 
 
 # ── Import in den Eingang ───────────────────────────────────
@@ -249,6 +279,8 @@ class ImportSummary:
     duplicates: int = 0
     skipped_videos: int = 0
     failed: list[str] = field(default_factory=list)
+    # Geladen, aber von eingang_prepare nicht lesbar (HEIC/HEIF).
+    unsupported: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
@@ -257,6 +289,7 @@ class ImportSummary:
             "duplicates": self.duplicates,
             "skipped_videos": self.skipped_videos,
             "failed": self.failed,
+            "unsupported": self.unsupported,
         }
 
 
@@ -273,15 +306,15 @@ def _write_ledger(path: Path, ledger: dict[str, str]) -> None:
     tmp.replace(path)
 
 
-def target_name(item: dict) -> str:
-    """`gfotos_<Aufnahmezeit>_<Originalname>`: sortiert nach Aufnahmezeit, so wie
-    `eingang_prepare` gruppiert, und bleibt als Google-Fotos-Import erkennbar."""
+def target_stem(item: dict) -> str:
+    """`gfotos_<Aufnahmezeit>_<Originalname ohne Endung>`: sortiert nach
+    Aufnahmezeit, so wie `eingang_prepare` gruppiert, und bleibt als
+    Google-Fotos-Import erkennbar. Die Endung haengt `download` an."""
     media_file = item.get("mediaFile") or {}
     original = Path(str(media_file.get("filename") or "foto")).name
     stem = _UNSAFE_NAME.sub("_", Path(original).stem).strip("._") or "foto"
-    suffix = Path(original).suffix.lower() or _MIME_SUFFIX.get(str(media_file.get("mimeType", "")).lower(), ".jpg")
     stamp = re.sub(r"[^0-9]", "", str(item.get("createTime", "")))[:14] or "00000000000000"
-    return f"gfotos_{stamp[:8]}_{stamp[8:14]}_{stem[:80]}{suffix}"
+    return f"gfotos_{stamp[:8]}_{stamp[8:14]}_{stem[:80]}"
 
 
 def _free_path(target: Path) -> Path:
@@ -321,14 +354,15 @@ async def import_items(
         if item_id in ledger:
             summary.duplicates += 1
             continue
-        target = _free_path(target_dir / target_name(item))
         try:
-            await client.download(token, media_file["baseUrl"], target)
-        except (GooglePhotosError, httpx.HTTPError) as exc:
+            target = await client.download(token, media_file["baseUrl"], target_dir, target_stem(item))
+        except GooglePhotosError as exc:
             logger.warning("google_photos.download_failed", item=item_id[:12], error=type(exc).__name__)
             summary.failed.append(str(media_file.get("filename") or item_id))
             continue
         ledger[item_id] = target.name
         _write_ledger(ledger_path, ledger)
         summary.downloaded.append(target.name)
+        if target.suffix in _NOT_PREPARABLE:
+            summary.unsupported.append(target.name)
     return summary

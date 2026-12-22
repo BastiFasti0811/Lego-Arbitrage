@@ -91,8 +91,9 @@ sich ändern.
    EINGANG_NEU_ROOT=/home/sebastian/projekte/privat/Lego-Arbitrage/Eingang/neu
    ```
 
-   Ohne diese Zeile bricht `docker compose` mit einer Meldung ab. So landen
-   Fotos nie still in einem falschen Ordner.
+   Ohne diese Zeile bricht `docker compose` mit einer Meldung ab. Existiert der
+   Ordner nicht (Tippfehler), startet der API-Container nicht und Docker legt
+   auch keinen Ordner an. So landen Fotos nie still im falschen Ordner.
 7. Deployen: `bash scripts/deploy-prod.sh`.
 
 ## Benutzen
@@ -120,9 +121,15 @@ sich ändern.
   gruppiert nach dem Zeitstempel im Namen.
 - **Abbruch:** Scheitert ein Download, bleibt die Auswahl offen. **Offene Auswahl
   jetzt laden** holt den Rest, schon geladene Fotos überspringt die App.
-- **HEIC:** Ob Google bei `=d` HEIC liefert, sagt die Doku nicht. `eingang_prepare`
-  verarbeitet kein HEIC. Pixel-Fotos sind JPEG. Taucht eine `.heic` im Eingang
-  auf, bitte melden.
+- **Dateiendung und HEIC:** Die Endung kommt aus dem Dateityp, den Google
+  liefert, nicht aus dem Originalnamen. Antwortet Google nicht mit einem Bild
+  (etwa mit einer Fehlerseite), speichert die App nichts und zählt das Foto als
+  fehlgeschlagen. Ob Google bei `=d` HEIC liefert, sagt die Doku nicht.
+  `eingang_prepare` liest kein HEIC. Kommt trotzdem eines, legt die App die
+  Datei ab und meldet sie im Dialog als nicht verarbeitbar. Pixel-Fotos sind
+  JPEG.
+- **Netzwerkfehler** zu Google zeigt der Dialog als Meldung an. Fotos, die bis
+  dahin geladen sind, bleiben liegen.
 
 ## Abmelden und Zugriff widerrufen
 
