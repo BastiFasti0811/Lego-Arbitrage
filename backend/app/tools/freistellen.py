@@ -49,8 +49,9 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 MODEL = "birefnet-general"
-# Diese rembg-"Modelle" sind Web-APIs: Bilder gingen an Dritte (Ticket #43 verbietet das).
-REMOTE_MODELS = {"withoutbg", "atlascloud"}
+# Positivliste: lokal rechnende Modelle mit freier Lizenz. Nicht dabei: Web-Backends
+# (withoutbg, atlascloud: Bilder gingen an Dritte) und bria-rmbg (CC BY-NC).
+LOCAL_MODELS = {"birefnet-general", "birefnet-general-lite", "isnet-general-use", "u2net"}
 # Unter diesem Vordergrund-Anteil ist vermutlich Verpackung verloren gegangen.
 MIN_FOREGROUND_SHARE = 0.2
 MAX_DIMENSION = 2000
@@ -85,6 +86,15 @@ def is_generated(name: str) -> bool:
     return stem.endswith(CUT_SUFFIX) or stem.endswith(WHITE_SUFFIX)
 
 
+def stored_share(photo: Path) -> float | None:
+    """Vordergrund-Anteil einer vorhandenen freigestellten Kopie."""
+    cut_path = output_paths(photo)[0]
+    if not cut_path.exists():
+        return None
+    with Image.open(cut_path) as cut:
+        return foreground_share(cut.convert("RGBA"))
+
+
 def output_paths(photo: Path) -> tuple[Path, Path]:
     return (
         photo.with_name(f"{photo.stem}{CUT_SUFFIX}.png"),
@@ -94,8 +104,8 @@ def output_paths(photo: Path) -> tuple[Path, Path]:
 
 def rembg_remover(model: str = MODEL) -> Remover:
     """rembg erst hier importieren: Tests und das API-Image brauchen es nicht."""
-    if model in REMOTE_MODELS:
-        raise ValueError(f"{model} sendet Bilder an einen Fremddienst, nur lokale Modelle erlaubt")
+    if model not in LOCAL_MODELS:
+        raise ValueError(f"{model} ist nicht freigegeben, erlaubt: {sorted(LOCAL_MODELS)}")
     import onnxruntime
     from rembg import new_session, remove
 
@@ -181,6 +191,9 @@ def run(
         share = cut_out(photo, remover, overwrite=overwrite)
         if share is None:
             result.already.append(photo.name)
+            share = stored_share(photo)
+            if share is not None and share < MIN_FOREGROUND_SHARE:
+                result.suspicious[photo.name] = share
             continue
         result.seconds.append(time.perf_counter() - started)
         result.done.append(photo.name)
@@ -209,7 +222,9 @@ def add_to_manifest(manifest: dict, directory: Path, *, all_items: bool, skip: s
             if name in skip or is_ean_photo(name):
                 continue
             white = output_paths(directory / name)[1]
-            if white.exists():
+            share = stored_share(directory / name)
+            # Auffaellige (Fensterkarton?) nicht automatisch zum Hauptbild machen.
+            if white.exists() and share is not None and share >= MIN_FOREGROUND_SHARE:
                 whites.append(white.name)
         combined = whites + photos
         if len(combined) > MAX_PHOTOS_PER_ITEM:
@@ -249,14 +264,16 @@ def main() -> None:
         per = sum(result.seconds) / len(result.seconds)
         print(f"Laufzeit: {sum(result.seconds):.1f} s gesamt, {per:.1f} s je Foto")
     for name, share in result.suspicious.items():
-        print(f"Pruefen: {name} hat nur {share:.0%} Vordergrund (Fensterkarton? Verpackung verloren?)")
+        print(f"Pruefen: {name} hat nur {share:.0%} Vordergrund (Fensterkarton?), nicht ins Manifest uebernommen")
 
     if args.manifest:
         if manifest is None:
             parser.error("--manifest: keine manifest.json im Verzeichnis")
         for warning in add_to_manifest(manifest, args.directory, all_items=args.alle, skip=skip):
             print(f"Warnung: {warning}")
-        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp = manifest_path.with_name(".manifest.json.tmp")
+        tmp.write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(manifest_path)
         print("manifest.json: weisse Fassungen vorne eingetragen")
 
 

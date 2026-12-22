@@ -1,6 +1,6 @@
 """Freistellen der Eingangsfotos (Ticket #43).
 
-Die Standardtests laufen mit einer Ersatzmaske, damit die CI kein 170-MB-Modell
+Die Standardtests laufen mit einer Ersatzmaske, damit die CI kein 928-MB-Modell
 laedt. `test_real_model_on_real_photo` rechnet mit dem echten Modell auf einem
 echten Eingangsfoto (60452, verkleinert, ohne EXIF) und laeuft nur, wenn rembg
 installiert ist und FREISTELLEN_MODELLTEST=1 gesetzt ist:
@@ -102,6 +102,15 @@ def test_small_foreground_is_flagged(import_dir: Path):
     assert set(result.suspicious) == {"60452_vorn.jpg"}
     assert result.suspicious["60452_vorn.jpg"] == pytest.approx(1 / 16, abs=0.01)
 
+    # Zweiter Lauf: Kopie existiert schon, Warnung bleibt trotzdem.
+    again = freistellen.run(import_dir, tiny, names=["60452_vorn.jpg"])
+    assert again.already == ["60452_vorn.jpg"] and set(again.suspicious) == {"60452_vorn.jpg"}
+
+    # Auffaellige Fassung kommt nicht ins Manifest.
+    manifest = {"items": [{"key": "E01", "item_type": "LEGO", "photos": ["60452_vorn.jpg"]}]}
+    freistellen.add_to_manifest(manifest, import_dir, all_items=False, skip=set())
+    assert manifest["items"][0]["photos"] == ["60452_vorn.jpg"]
+
 
 def test_second_run_skips_existing_copies(import_dir: Path):
     freistellen.run(import_dir, center_mask)
@@ -132,9 +141,9 @@ def test_mask_with_wrong_size_is_rejected(import_dir: Path):
     assert not (import_dir / "60452_vorn_frei.png").exists()
 
 
-@pytest.mark.parametrize("model", ["withoutbg", "atlascloud"])
-def test_remote_backends_are_refused(model):
-    with pytest.raises(ValueError, match="Fremddienst"):
+@pytest.mark.parametrize("model", ["withoutbg", "atlascloud", "bria-rmbg", "irgendwas"])
+def test_only_allowlisted_models(model):
+    with pytest.raises(ValueError, match="nicht freigegeben"):
         freistellen.rembg_remover(model)
 
 
