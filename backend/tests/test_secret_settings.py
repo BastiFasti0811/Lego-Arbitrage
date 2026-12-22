@@ -8,12 +8,12 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.orm import Session
 
 from app import logging_setup, runtime_settings
 from app.api.routes import settings as settings_routes
 from app.config import SECRET_FIELDS, Settings, settings
-from app.models import AppSetting, Base
+from app.models import AppSetting
 from app.runtime_settings import ENV_ONLY_SETTINGS
 
 SECRET = "synthetic-value-4f8a1c"
@@ -22,14 +22,29 @@ MIGRATION = (
 )
 
 
+class _AsyncSession:
+    """Async-Huelle um eine synchrone SQLite-Session, wie in test_remote_scan.py."""
+
+    def __init__(self, session):
+        self._session = session
+        self.add, self.add_all = session.add, session.add_all
+
+    async def execute(self, statement):
+        return self._session.execute(statement)
+
+    async def commit(self):
+        self._session.commit()
+
+    async def rollback(self):
+        self._session.rollback()
+
+
 @pytest.fixture
-async def db():
-    engine = create_async_engine("sqlite+aiosqlite://")
-    async with engine.begin() as conn:
-        await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=[AppSetting.__table__]))
-    async with async_sessionmaker(engine, expire_on_commit=False)() as session:
-        yield session
-    await engine.dispose()
+def db():
+    engine = sa.create_engine("sqlite://")
+    AppSetting.__table__.create(engine)
+    with Session(engine) as session:
+        yield _AsyncSession(session)
 
 
 @pytest.fixture(autouse=True)
