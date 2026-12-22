@@ -160,8 +160,14 @@ docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --force-rec
 
 Put cookie headers in single quotes, otherwise compose interprets `$` and ` #`.
 
-Migration `c8e4f1a6d3b9` deletes the old rows from `app_settings`. It aborts
-and deletes nothing while a value stored there is missing in `backend/.env`.
+`TELEGRAM_BOT_TOKEN` is optional. Without it the app runs normally, sends no
+Telegram messages and logs `telegram.disabled` as a warning. That includes the
+pipeline alarms; the uptime and backup alarms have their own config file.
+
+Migration `c8e4f1a6d3b9` deletes the old rows from `app_settings`. A missing
+`TELEGRAM_BOT_TOKEN` only causes a warning, the stored token is deleted
+anyway. For the other three it aborts and deletes nothing while a value stored
+there is missing in `backend/.env`.
 Before that deploy, either add a freshly rotated value by hand or move the
 stored one. This prints no value:
 

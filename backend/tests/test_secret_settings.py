@@ -136,20 +136,31 @@ def migration():
         for key, value in rows.items():
             conn.execute(sa.insert(AppSetting).values(key=key, value=value, is_secret=False, category="x"))
         module.op = Operations(MigrationContext.configure(conn))
-        yield module, lambda: set(conn.execute(sa.select(AppSetting.key)).scalars())
+        yield module, lambda: set(conn.execute(sa.select(AppSetting.key)).scalars()), conn
 
 
 def test_migration_aborts_while_a_stored_secret_is_missing_in_env(migration):
-    module, keys = migration
+    module, keys, conn = migration
+    conn.execute(sa.update(AppSetting).where(AppSetting.key == "catawiki_cookie_header").values(value=SECRET))
     before = keys()
-    with pytest.raises(RuntimeError, match="TELEGRAM_BOT_TOKEN") as exc:
+    with pytest.raises(RuntimeError, match="CATAWIKI_COOKIE_HEADER") as exc:
         module.upgrade()
-    assert SECRET not in str(exc.value) and "CATAWIKI" not in str(exc.value)
+    assert SECRET not in str(exc.value) and "TELEGRAM" not in str(exc.value)
     assert keys() == before
 
 
+def test_migration_runs_without_a_telegram_token(migration, monkeypatch):
+    # Telegram ist optional: warnen, nicht abbrechen.
+    module, keys, _ = migration
+    warnings = []
+    monkeypatch.setattr(module.logger, "warning", lambda text, *args: warnings.append(text % args))
+    module.upgrade()
+    assert keys() == {"telegram_chat_id"}
+    assert len(warnings) == 1 and "TELEGRAM_BOT_TOKEN" in warnings[0] and SECRET not in warnings[0]
+
+
 def test_migration_deletes_only_the_secret_rows(migration, monkeypatch):
-    module, keys = migration
+    module, keys, _ = migration
     monkeypatch.setattr(settings, "telegram_bot_token", "rotierter-anderer-wert")
     module.upgrade()
     assert keys() == {"telegram_chat_id"}

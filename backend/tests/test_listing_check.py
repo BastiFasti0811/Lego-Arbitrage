@@ -528,6 +528,7 @@ def _run(coro):
 
 @pytest.mark.asyncio
 async def test_undelivered_message_keeps_floor_hint_for_tomorrow(db, monkeypatch):
+    monkeypatch.setattr("app.config.settings.telegram_bot_token", "synthetic")
     item = _db_item(db)
     floor_listing = _db_listing(db, item, price=35.0)
     await db.commit()

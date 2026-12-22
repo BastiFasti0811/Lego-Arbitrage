@@ -1,12 +1,25 @@
 import pytest
 
+from app.config import settings
 from app.notifications.delivery import NotificationDeliveryError, require_delivery
 from app.tasks import analyze_new, weekly_report
+
+
+@pytest.fixture(autouse=True)
+def _token_is_set(monkeypatch):
+    monkeypatch.setattr(settings, "telegram_bot_token", "synthetic")
 
 
 def test_require_delivery_passes_a_sent_result_through():
     result = {"sent": True, "deals": 3}
     assert require_delivery(result, "Tagesbericht") is result
+
+
+def test_require_delivery_only_warns_without_a_token(monkeypatch):
+    # Telegram ist optional (#46): kein Token heisst Versand aus, nicht Fehler.
+    monkeypatch.setattr(settings, "telegram_bot_token", None)
+    result = {"sent": False}
+    assert require_delivery(result, "Wochenreport") is result
 
 
 def test_require_delivery_raises_with_an_actionable_message():
