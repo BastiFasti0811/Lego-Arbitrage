@@ -188,6 +188,7 @@ def test_single_cookies_of_a_header_are_redacted(monkeypatch):
     f"Cookie: lang=de; s={SECRET}",
     f"{{'Set-Cookie': 'lang=de; s={SECRET}'}}",
     f"Authorization: Bearer {SECRET}",
+    f"{{'x-api-key': '{SECRET}'}}",
     f"{{'authorization': 'Basic {SECRET}'}}",
     f"postgresql+asyncpg://lego:{SECRET}@postgres:5432/db",
 ])
@@ -227,6 +228,12 @@ def test_access_log_args_and_stdlib_tracebacks_are_redacted():
                      ("127.0.0.1:1", "GET", f"/x?token={SECRET}", "1.1", 200), None)
     line = AccessFormatter("%(client_addr)s %(request_line)s %(status_code)s", use_colors=False).format(record)
     assert SECRET not in line and "/x?token=<redacted>" in line and "200" in line
+
+    # Leerer Wert: die Zeile muss trotzdem erscheinen (Review PR #62, S1).
+    record = factory("uvicorn.access", logging.INFO, __file__, 1, '%s - "%s %s HTTP/%s" %d',
+                     ("127.0.0.1:1", "GET", "/x?token=", "1.1", 200), None)
+    line = AccessFormatter("%(client_addr)s %(request_line)s %(status_code)s", use_colors=False).format(record)
+    assert "GET /x?token= HTTP/1.1" in line
 
     try:
         raise RuntimeError(f"password={SECRET}")

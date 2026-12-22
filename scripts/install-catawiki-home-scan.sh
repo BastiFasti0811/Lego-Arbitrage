@@ -137,7 +137,7 @@ elif [[ -z "$(cfg_value LEGO_REMOTE_SCAN_TOKEN)" ]]; then
   # 32 random bytes, URL-safe base64 (43 characters), like the Windows installer.
   set_cfg LEGO_REMOTE_SCAN_TOKEN "$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')"
   echo "New token generated in ${CONFIG_FILE}. Copy it to backend/.env (prints nothing):"
-  echo "  sed -n 's/^LEGO_REMOTE_SCAN_TOKEN=/REMOTE_SCAN_TOKEN=/p' ${CONFIG_FILE} >> backend/.env"
+  echo "  { echo; sed -n 's/^LEGO_REMOTE_SCAN_TOKEN=/REMOTE_SCAN_TOKEN=/p' ${CONFIG_FILE}; } >> backend/.env"
   echo "then recreate the containers (docs/deploy.md#secrets)."
 fi
 

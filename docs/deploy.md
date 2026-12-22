@@ -171,10 +171,19 @@ umask 077
 move_secret() {
   value="$(docker exec lego-postgres-prod sh -c \
     "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -At -c \"select value from app_settings where key = '$1'\"")"
-  if [ -n "$value" ] && ! grep -q "^$2=" backend/.env; then
-    printf "\n%s='%s'\n" "$2" "$value" >> backend/.env && echo "$2 added"
-  fi
-  unset value
+  current="$(sed -n "s/^$2=//p" backend/.env | tail -n1 | sed "s/^'\(.*\)'\$/\1/")"
+  case "$value" in
+    '') echo "$2: not stored in the database" ;;
+    "$current") echo "$2: already in backend/.env" ;;
+    *\'*) echo "$2: contains a single quote, add it by hand" ;;
+    *)
+      if grep -q "^$2=" backend/.env; then
+        echo "$2: DIFFERS from the database value; fine if just rotated, else fix backend/.env"
+      else
+        printf "\n%s='%s'\n" "$2" "$value" >> backend/.env && echo "$2: added"
+      fi ;;
+  esac
+  unset value current
 }
 move_secret telegram_bot_token TELEGRAM_BOT_TOKEN
 move_secret catawiki_cookie_header CATAWIKI_COOKIE_HEADER
@@ -182,12 +191,16 @@ move_secret bricklink_cookie_header BRICKLINK_COOKIE_HEADER
 move_secret remote_scan_token REMOTE_SCAN_TOKEN
 ```
 
-Check after the deploy (prints key names, expected: no line):
+Check after the deploy (prints names of keys with a value, expected: no line):
 
 ```bash
 docker exec lego-postgres-prod sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c \
-  "select key from app_settings where is_secret or key ~ '"'"'(token|secret|password|cookie)'"'"'"'
+  "select key from app_settings where value <> '"'"''"'"' and (is_secret or key ~ '"'"'(token|secret|password|cookie)'"'"')"'
 ```
+
+Rollback: code from before #46 falls back to the environment for
+`TELEGRAM_BOT_TOKEN` only. Cookies and `REMOTE_SCAN_TOKEN` have to be entered
+in its settings page again, until then the home scanner gets 401.
 
 Dumps from before that deploy still contain the old values until they rotate
 out (restic keeps 6 months). Only rotating the secret makes them worthless.

@@ -49,7 +49,7 @@ SECRET_REDACTED = "<redacted>"
 MIN_SECRET_LENGTH = 8
 _PLAIN = (int, float, bool, type(None))
 
-_SECRET_NAMES = r"(?:password|passwd|secret|token|api_?key|cookie(?:_header)?)"
+_SECRET_NAMES = r"(?:password|passwd|secret|token|api[-_]?key|cookie(?:_header)?)"
 # (?!<): schon geschwaerzt. true/false/none: Angaben wie `is_secret=True`.
 _SECRET_VALUE = r"""(?!<|(?:true|false|none|null)\b)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&)}\]]+)"""
 _NAMED_SECRETS = (
@@ -146,6 +146,10 @@ def _install_stdlib_redaction() -> None:
         if isinstance(record.args, tuple):
             # Einzeln: uvicorn.access zerlegt record.args und braucht alle fuenf.
             record.args = tuple(redact_text(a) if isinstance(a, str) else a for a in record.args)
+        if record.name == "uvicorn.access":
+            # Nicht noch die fertige Zeile: bei `?token=` griffe das Muster ueber
+            # die Argumentgrenze, args waere leer und der AccessFormatter wuerfe.
+            return record
         try:
             message = record.getMessage()
         except Exception:

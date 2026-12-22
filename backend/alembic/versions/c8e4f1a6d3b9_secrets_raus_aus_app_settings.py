@@ -6,7 +6,8 @@ Verglichen wird nicht auf Gleichheit, denn beim Umzug darf rotiert werden.
 
 deploy-prod.sh startet die Migration mit `compose run`, also mit der aktuellen
 backend/.env. Downgrade stellt nichts wieder her: der vorige Code liest
-TELEGRAM_BOT_TOKEN ohne DB-Zeile ebenfalls aus der Umgebung.
+TELEGRAM_BOT_TOKEN ohne DB-Zeile ebenfalls aus der Umgebung. Cookies und
+REMOTE_SCAN_TOKEN kennt er nur aus der DB (docs/deploy.md#no-secrets-in-the-database).
 
 Revision ID: c8e4f1a6d3b9
 Revises: b7d2e9f4a1c6
