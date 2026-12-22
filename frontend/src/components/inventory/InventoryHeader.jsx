@@ -11,6 +11,7 @@ export default function InventoryHeader({
   goalProgress,
   cockpit,
   onPhotoFirst,
+  onGooglePhotos,
   onAdd,
   onShowWithoutPhoto,
   onShowReady,
@@ -22,6 +23,11 @@ export default function InventoryHeader({
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-2xl font-bold text-text-primary">Inventar</h1>
         <div className="flex gap-2">
+          {onGooglePhotos && (
+            <button onClick={onGooglePhotos} className="bg-bg-card border border-border text-text-primary font-bold px-4 py-2 rounded-lg text-sm hover:border-lego-blue transition-colors">
+              Aus Google Fotos
+            </button>
+          )}
           <button onClick={onPhotoFirst} className="bg-lego-blue text-white font-bold px-4 py-2 rounded-lg text-sm hover:bg-lego-blue/90 transition-colors">
             Per Foto anlegen
           </button>
