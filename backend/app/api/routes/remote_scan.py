@@ -90,7 +90,7 @@ async def post_scan_request(session: AsyncSession = Depends(get_session)):
     if not status["token_configured"]:
         raise HTTPException(
             status_code=409,
-            detail="Kein Heimrechner-Token eingerichtet (Einstellungen > Catawiki > Heimrechner-Token)",
+            detail="Kein Heimrechner-Token eingerichtet (REMOTE_SCAN_TOKEN in backend/.env)",
         )
     await request_scan(session)
     return await scan_status(session)

@@ -113,16 +113,16 @@ def test_bot_token_in_a_telegram_error_is_redacted(capsys):
     out = capsys.readouterr().out
     assert token not in out
     assert REDACTED in out
-    from app.logging_setup import redact_bot_tokens
+    from app.logging_setup import redact_secrets
 
-    assert structlog.get_config()["processors"].count(redact_bot_tokens) == 1
+    assert structlog.get_config()["processors"].count(redact_secrets) == 1
 
 
 def test_ordinary_values_with_colons_stay_untouched():
-    from app.logging_setup import redact_bot_tokens
+    from app.logging_setup import redact_secrets
 
     event = {"event": "x", "at": "2026-10-23 19:29:11", "url": "https://example.org:8443/a"}
-    assert redact_bot_tokens(None, None, dict(event)) == event
+    assert redact_secrets(None, None, dict(event)) == event
 
 
 # Synthetisch, erfuellt aber das Schwaerzungsmuster in logging_setup._BOT_TOKEN.

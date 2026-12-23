@@ -198,6 +198,7 @@ def test_digest_without_checks_has_no_check_line_and_shows_decline():
 
 
 def test_digest_task_fails_loudly_when_telegram_does_not_deliver(monkeypatch):
+    monkeypatch.setattr("app.config.settings.telegram_bot_token", "synthetic")
     digest = build_digest([], [], [], NOW)
     monkeypatch.setattr(goal_digest, "load_goal_digest", AsyncMock(return_value=digest))
     monkeypatch.setattr(goal_digest, "send_goal_digest", AsyncMock(return_value=False))

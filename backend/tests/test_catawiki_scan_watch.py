@@ -94,7 +94,7 @@ def test_schedule_without_token_says_why_nothing_arrives():
                     last_scan_at=NOW - timedelta(days=3))
     problems = evaluate_catawiki_scan(watch, NOW)
     assert [p.task_name for p in problems] == ["pipeline.catawiki_scan"]
-    assert "kein Heimrechner-Token" in problems[0].detail
+    assert "kein REMOTE_SCAN_TOKEN" in problems[0].detail
 
 
 def test_fresh_but_empty_failed_scan_alerts_as_failing():

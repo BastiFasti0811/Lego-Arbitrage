@@ -6,10 +6,10 @@ const FIELD_CONFIG = [
   {
     category: "telegram",
     title: "Telegram Notifications",
-    description: "Diese Werte werden direkt fuer Testnachrichten und Alerts verwendet.",
+    description: "Diese Werte werden direkt fuer Testnachrichten und Alerts verwendet. Den Bot Token liest die App aus der Server-Konfiguration.",
     enabled: true,
     fields: [
-      { key: "telegram_bot_token", label: "Bot Token", type: "password" },
+      { key: "telegram_bot_token", label: "Bot Token", type: "secret" },
       { key: "telegram_chat_id", label: "Chat ID", type: "text" },
       { key: "telegram_alert_on_go_only", label: "Nur GO Alerts", type: "checkbox" },
       // Basis fuer den Knopf "Im Checker" im Deal-Alert, z. B. http://victus.<tailnet>.ts.net/lego
@@ -21,11 +21,11 @@ const FIELD_CONFIG = [
     title: "Catawiki Scan",
     description:
       "Der Scan laeuft ueber den Heimrechner (Catawiki sperrt den Server). Das Token muss dort in " +
-      "home-scan.env identisch stehen. Cookie und User Agent helfen, wenn Catawiki anonyme Requests einschraenkt.",
+      "seiner Konfiguration identisch stehen. Cookie und User Agent helfen, wenn Catawiki anonyme Requests einschraenkt.",
     enabled: true,
     fields: [
-      { key: "remote_scan_token", label: "Heimrechner-Token (mind. 24 Zeichen)", type: "password" },
-      { key: "catawiki_cookie_header", label: "Cookie Header", type: "password" },
+      { key: "remote_scan_token", label: "Heimrechner-Token", type: "secret" },
+      { key: "catawiki_cookie_header", label: "Cookie Header", type: "secret" },
       { key: "catawiki_user_agent", label: "User Agent", type: "text" },
       { key: "catawiki_scan_urls", label: "Kategorie-URLs", type: "textarea", rows: 5 },
       { key: "catawiki_max_results_per_url", label: "Max Ergebnisse pro URL", type: "number" },
@@ -38,7 +38,7 @@ const FIELD_CONFIG = [
       "Optional fuer Discovery-Scans auf BrickLink-Suchseiten oder Shop-Ansichten.",
     enabled: true,
     fields: [
-      { key: "bricklink_cookie_header", label: "Cookie Header", type: "password" },
+      { key: "bricklink_cookie_header", label: "Cookie Header", type: "secret" },
       { key: "bricklink_user_agent", label: "User Agent", type: "text" },
       { key: "bricklink_scan_urls", label: "Kategorie-URLs", type: "textarea", rows: 5 },
       { key: "bricklink_max_results_per_url", label: "Max Ergebnisse pro URL", type: "number" },
@@ -63,12 +63,10 @@ function isTruthy(value) {
   return String(value).toLowerCase() === "true";
 }
 
-// Gespeicherte Secrets kommen maskiert vom Server — Laenge, unsichtbare Zeichen
-// und die letzten vier Stellen liefert er als Metadaten mit, damit man einen
-// falsch eingefuegten Token erkennt, ohne ihn uebertragen zu muessen.
+// Eine Chat-ID mit unsichtbarem Zeichen sieht richtig aus und scheitert trotzdem.
 const INVISIBLE_RE = /[\s\u200b-\u200d\u00ad\ufeff]/;
 
-function describeValue({ field, isDirty, currentValue, meta }) {
+function describeValue({ isDirty, currentValue, meta }) {
   if (isDirty) {
     if (!currentValue) return null;
     const bad = INVISIBLE_RE.test(currentValue);
@@ -78,36 +76,39 @@ function describeValue({ field, isDirty, currentValue, meta }) {
     };
   }
   if (!meta || !meta.value_length) return null;
-  const tail = field.type === "password" && meta.value_tail ? `, endet auf …${meta.value_tail}` : "";
   return {
-    text: `gespeichert: ${meta.value_length} Zeichen${tail}${
+    text: `gespeichert: ${meta.value_length} Zeichen${
       meta.has_whitespace ? " — enthaelt Leer-/Sonderzeichen!" : ""
     }`,
     warn: Boolean(meta.has_whitespace),
   };
 }
 
-function EyeIcon({ open }) {
+// Zugangsdaten stehen nur in backend/.env (#46): Anzeige ohne Eingabe und ohne Wert.
+function SecretStatus({ field, meta }) {
+  const isSet = Boolean(meta?.is_set);
   return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="h-4 w-4"
-      aria-hidden="true"
-    >
-      <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
-      <circle cx="12" cy="12" r="3" />
-      {!open && <line x1="4" y1="20" x2="20" y2="4" />}
-    </svg>
+    <div>
+      <div className="flex items-center gap-3">
+        <span className="text-sm font-medium text-text-secondary">{field.label}</span>
+        <span
+          className={`px-2 py-0.5 text-xs font-medium rounded-full border ${
+            isSet ? "border-green-400/40 text-green-400" : "border-border text-text-muted"
+          }`}
+        >
+          {isSet ? "gesetzt" : "nicht gesetzt"}
+        </span>
+      </div>
+      <p className="mt-1 text-xs text-text-muted">
+        <code>{field.key.toUpperCase()}</code> in <code>backend/.env</code> auf dem Server
+      </p>
+    </div>
   );
 }
 
-function SettingsField({ field, sectionEnabled, values, dirtyValues, onChange, revealed, onToggleReveal, meta }) {
+function SettingsField({ field, sectionEnabled, values, dirtyValues, onChange, meta }) {
+  if (field.type === "secret") return <SecretStatus field={field} meta={meta} />;
+
   const currentValue =
     dirtyValues[field.key] !== undefined ? dirtyValues[field.key] : values[field.key] ?? "";
 
@@ -147,16 +148,15 @@ function SettingsField({ field, sectionEnabled, values, dirtyValues, onChange, r
     );
   }
 
-  const isSecret = field.type === "password";
   const isDirty = dirtyValues[field.key] !== undefined;
-  const hint = describeValue({ field, isDirty, currentValue, meta });
+  const hint = describeValue({ isDirty, currentValue, meta });
 
   return (
     <div>
       <label className="block text-sm font-medium text-text-secondary mb-1.5">{field.label}</label>
       <div className="relative">
         <input
-          type={isSecret && !revealed ? "password" : "text"}
+          type="text"
           disabled={!sectionEnabled}
           value={currentValue}
           onChange={(event) => onChange(field.key, event.target.value)}
@@ -169,24 +169,8 @@ function SettingsField({ field, sectionEnabled, values, dirtyValues, onChange, r
           className={`w-full px-3 py-2 rounded-lg border text-sm transition-colors
             bg-bg-primary border-border text-text-primary placeholder-text-muted
             focus:outline-none focus:ring-2 focus:ring-lego-yellow/50 focus:border-lego-yellow
-            ${isSecret ? "pr-11" : ""}
             ${!sectionEnabled ? "opacity-50 cursor-not-allowed" : ""}`}
         />
-        {isSecret && (
-          <button
-            type="button"
-            onClick={() => onToggleReveal(field.key)}
-            disabled={!sectionEnabled}
-            aria-label={revealed ? `${field.label} verbergen` : `${field.label} anzeigen`}
-            aria-pressed={revealed}
-            title={revealed ? "Verbergen" : "Anzeigen"}
-            className={`absolute inset-y-0 right-0 flex items-center px-3 text-text-muted
-              hover:text-text-primary transition-colors
-              ${!sectionEnabled ? "opacity-50 cursor-not-allowed" : ""}`}
-          >
-            <EyeIcon open={revealed} />
-          </button>
-        )}
       </div>
       {hint ? (
         <p
@@ -200,7 +184,7 @@ function SettingsField({ field, sectionEnabled, values, dirtyValues, onChange, r
   );
 }
 
-function SettingsCard({ section, values, dirtyValues, onChange, revealedKeys, onToggleReveal, metaByKey }) {
+function SettingsCard({ section, values, dirtyValues, onChange, metaByKey }) {
   return (
     <div className="bg-bg-card rounded-xl border border-border p-6">
       <div className="flex items-center gap-3 mb-4">
@@ -221,8 +205,6 @@ function SettingsCard({ section, values, dirtyValues, onChange, revealedKeys, on
             values={values}
             dirtyValues={dirtyValues}
             onChange={onChange}
-            revealed={Boolean(revealedKeys[field.key])}
-            onToggleReveal={onToggleReveal}
             meta={metaByKey[field.key]}
           />
         ))}
@@ -235,10 +217,6 @@ export default function Settings() {
   const queryClient = useQueryClient();
   const [dirtyValues, setDirtyValues] = useState({});
   const [telegramStatus, setTelegramStatus] = useState(null);
-  const [revealedKeys, setRevealedKeys] = useState({});
-
-  const handleToggleReveal = (key) =>
-    setRevealedKeys((previous) => ({ ...previous, [key]: !previous[key] }));
 
   const { data: settings, isLoading } = useQuery({
     queryKey: ["settings"],
@@ -260,7 +238,6 @@ export default function Settings() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["settings"] });
       setDirtyValues({});
-      setRevealedKeys({});
     },
   });
 
@@ -311,7 +288,7 @@ export default function Settings() {
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-text-primary">Einstellungen</h1>
         <p className="text-text-muted text-sm mt-1">
-          Laufende Alerts sind DB-basiert. Scheduler und Infrastruktur bleiben deploy-/serverseitig konfiguriert.
+          Zugangsdaten, Scheduler und Infrastruktur werden auf dem Server konfiguriert, nicht hier.
         </p>
       </div>
 
@@ -328,8 +305,6 @@ export default function Settings() {
               values={values}
               dirtyValues={dirtyValues}
               onChange={handleChange}
-              revealedKeys={revealedKeys}
-              onToggleReveal={handleToggleReveal}
               metaByKey={metaByKey}
             />
 

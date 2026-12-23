@@ -12,10 +12,10 @@ Ablauf:
 2. Er scannt und schickt die Lose an `POST /api/remote-scan/runner/results`.
 3. Ein Celery-Task bewertet sie wie der fruehere Server-Scan.
 
-Der Heimrechner meldet sich mit dem Token aus der Einstellung
-`remote_scan_token`, nicht mit dem App-Passwort. Das Token oeffnet nur die
-Endpunkte unter /api/remote-scan/runner/. Achtung: der Auftrag enthaelt den
-optionalen Catawiki-Cookie-Header aus den Einstellungen; wer das Token hat,
+Der Heimrechner meldet sich mit REMOTE_SCAN_TOKEN aus backend/.env,
+nicht mit dem App-Passwort. Das Token oeffnet nur die Endpunkte unter
+/api/remote-scan/runner/. Achtung: der Auftrag enthaelt den
+optionalen CATAWIKI_COOKIE_HEADER aus backend/.env; wer das Token hat,
 bekommt also auch diese Catawiki-Sitzung.
 
 Auftrags-Sperre: Prod gibt immer nur einen Auftrag mit eigener ID aus und nimmt
@@ -38,7 +38,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AppSetting, AuctionScanState
-from app.runtime_settings import get_settings_map
+from app.runtime_settings import env_secret, get_settings_map
 from app.services.catawiki import PARSER_VERSION, CatawikiLotCandidate, CatawikiParseError, canonical_lot_url
 
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -65,6 +65,10 @@ def verify_runner_token(provided: str | None, expected: str | None) -> bool:
     if not provided or not expected or len(expected) < MIN_TOKEN_LENGTH:
         return False
     return hmac.compare_digest(provided.encode(), expected.encode())
+
+
+def runner_token_configured() -> bool:
+    return len(env_secret(TOKEN_KEY) or "") >= MIN_TOKEN_LENGTH
 
 
 class RemoteLot(BaseModel):
@@ -289,7 +293,6 @@ async def finish_job(session: AsyncSession, job_id: str) -> None:
 
 
 async def scan_status(session: AsyncSession, now: datetime | None = None) -> dict:
-    token = (await session.execute(select(AppSetting).where(AppSetting.key == TOKEN_KEY))).scalar_one_or_none()
     state = (await session.execute(
         select(AuctionScanState).where(AuctionScanState.platform == PLATFORM)
     )).scalar_one_or_none()
@@ -301,7 +304,7 @@ async def scan_status(session: AsyncSession, now: datetime | None = None) -> dic
         "job": {
             "reason": active["reason"], "issued_at": active["issued_at"], "delivered_at": active.get("delivered_at"),
         } if active else None,
-        "token_configured": bool(token and token.value and len(token.value) >= MIN_TOKEN_LENGTH),
+        "token_configured": runner_token_configured(),
         "requested_at": requested_at.isoformat() if requested_at else None,
         "runner_seen_at": runner_seen_at.isoformat() if runner_seen_at else None,
         "last_scan": {
@@ -313,7 +316,7 @@ async def scan_status(session: AsyncSession, now: datetime | None = None) -> dic
     }
 
 
-WATCHED_CONFIG_KEYS = (TOKEN_KEY, "catawiki_scan_urls", "catawiki_scan_frequency")
+WATCHED_CONFIG_KEYS = ("catawiki_scan_urls", "catawiki_scan_frequency")
 
 
 async def load_scan_watch(session: AsyncSession):
@@ -335,7 +338,7 @@ async def load_scan_watch(session: AsyncSession):
     changed = [row.updated_at for row in rows.values() if row.updated_at is not None]
     return CatawikiScanWatch(
         home_runner=PLATFORM in HOME_RUNNER_PLATFORMS,
-        token_configured=len((value(TOKEN_KEY) or "").strip()) >= MIN_TOKEN_LENGTH,
+        token_configured=runner_token_configured(),
         scan_urls_configured=bool(_scan_urls(value("catawiki_scan_urls"))),
         frequency=value("catawiki_scan_frequency"),
         config_changed_at=max(changed) if changed else None,

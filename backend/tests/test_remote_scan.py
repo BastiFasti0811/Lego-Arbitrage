@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from app.api.routes import auctions
 from app.api.routes import remote_scan as remote_scan_routes
+from app.config import settings as env_settings
 from app.services import remote_scan
 from app.services.catawiki import PARSER_VERSION
 from app.tasks import catawiki_scan
@@ -251,14 +252,11 @@ async def test_lease_is_released_even_when_evaluation_crashes(monkeypatch):
 
 
 async def test_request_then_job_then_results_clear_the_request(db, monkeypatch):
-    from app.models import AppSetting
-
     monkeypatch.setattr(remote_scan, "get_settings_map", AsyncMock(return_value={
         "catawiki_scan_urls": "https://www.catawiki.com/de/a/1256209\n",
         "catawiki_scan_frequency": "off", "catawiki_max_results_per_url": "30",
     }))
-    db.add(AppSetting(key="remote_scan_token", value=TOKEN, is_secret=True, category="catawiki"))
-    await db.commit()
+    monkeypatch.setattr(env_settings, "remote_scan_token", TOKEN)
 
     job = await remote_scan.runner_job(db)
     assert job["run"] is False and job["reason"] is None
@@ -395,7 +393,7 @@ async def test_scan_watch_reads_config_runner_and_last_scan(db, monkeypatch):
     assert (await remote_scan.load_scan_watch(db)).scan_urls_configured is False  # nichts eingerichtet
 
     t0 = datetime(2026, 10, 21, 8, 50, tzinfo=UTC)
-    db.add(AppSetting(key="remote_scan_token", value=f" {TOKEN} ", is_secret=True, category="catawiki"))
+    monkeypatch.setattr(env_settings, "remote_scan_token", f" {TOKEN} ")
     urls = "\nhttps://www.catawiki.com/de/c/375-lego\n"
     db.add(AppSetting(key="catawiki_scan_urls", value=urls, category="catawiki"))
     db.add(AppSetting(key="catawiki_scan_frequency", value="daily", category="catawiki"))

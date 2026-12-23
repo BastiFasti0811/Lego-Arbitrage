@@ -139,6 +139,7 @@ class Settings(BaseSettings):
     ai_monthly_budget_eur: float = 100.0
 
     # ── Telegram Bot ─────────────────────────────────────
+    # Token NUR aus backend/.env, nie aus app_settings (#46).
     telegram_bot_token: str | None = None
     telegram_chat_id: str | None = None
     telegram_alert_on_go_only: bool = True
@@ -163,6 +164,13 @@ class Settings(BaseSettings):
     smtp_user: str | None = None
     smtp_password: str | None = None
     notification_email: str | None = None
+
+    # ── Zugaenge fuer Scans (#46) ────────────────────────
+    # NUR aus backend/.env, nie aus app_settings (app/runtime_settings.py).
+    catawiki_cookie_header: str | None = None
+    bricklink_cookie_header: str | None = None
+    # Gemeinsames Token mit dem Catawiki-Heimscanner, mindestens 24 Zeichen.
+    remote_scan_token: str | None = None
 
     # ── Dashboard Auth ─────────────────────────────────────
     dashboard_password: str | None = None
@@ -221,6 +229,23 @@ class Settings(BaseSettings):
     def build_version(self) -> str:
         """Version fuer /health und /: der Git-SHA des Images, sonst app_version."""
         return self.git_sha.strip() or self.app_version
+
+
+# Felder mit Zugangsdaten. Ihre Werte schwaerzt app/logging_setup.py in jeder
+# Logzeile; tests/test_secret_settings.py haelt die Liste vollstaendig.
+SECRET_FIELDS = (
+    "telegram_bot_token",
+    "catawiki_cookie_header",
+    "bricklink_cookie_header",
+    "remote_scan_token",
+    "ebay_client_secret",
+    "ebay_refresh_token",
+    "anthropic_api_key",
+    "google_photos_client_secret",
+    "smtp_password",
+    "dashboard_password",
+    "session_secret",
+)
 
 
 # Singleton

@@ -39,7 +39,7 @@
 
 set -Eeuo pipefail
 
-# Dumps contain app_settings (bot tokens, API keys): archives are owner-only.
+# Dumps contain private data (and secrets, if older than #46): archives are owner-only.
 umask 077
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"

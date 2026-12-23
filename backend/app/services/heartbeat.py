@@ -324,13 +324,13 @@ CATAWIKI_RUNNER_HINT = "victus: systemctl --user status lego-catawiki-scan-lego-
 
 @dataclass
 class CatawikiScanWatch:
-    """Was der Watchdog ueber den Catawiki-Scan weiss (aus app_settings und auction_scan_states)."""
+    """Was der Watchdog ueber den Catawiki-Scan weiss (aus app_settings, .env und auction_scan_states)."""
 
     home_runner: bool                 # Prod scannt nicht selbst (HOME_RUNNER_PLATFORMS)
     token_configured: bool
     scan_urls_configured: bool
     frequency: str | None
-    config_changed_at: datetime | None  # juengste Aenderung an Token, URLs oder Zeitplan
+    config_changed_at: datetime | None  # juengste Aenderung an URLs oder Zeitplan (Token: .env, ohne Zeitstempel)
     runner_seen_at: datetime | None
     last_scan_at: datetime | None
     last_scan_status: str | None
@@ -383,7 +383,7 @@ def evaluate_catawiki_scan(watch: CatawikiScanWatch, now: datetime) -> list[Task
     age = (now - reference).total_seconds() if reference else None
     if age is None or age > max_age:
         if watch.home_runner and not watch.token_configured:
-            detail = "Zeitplan an, aber kein Heimrechner-Token: Catawiki wird nicht gescannt"
+            detail = "Zeitplan an, aber kein REMOTE_SCAN_TOKEN: Catawiki wird nicht gescannt"
         elif last_scan_at is None:
             detail = "Noch nie ein Catawiki-Scan angekommen"
         else:

@@ -14,8 +14,8 @@
   der Watchlist oder Zeitplan in den Einstellungen), und endet sonst sofort.
 
   Legt beim ersten Aufruf %USERPROFILE%\.lego-arbitrage\home-scan.env an. Dort
-  LEGO_REMOTE_SCAN_TOKEN auf denselben Wert setzen wie in der App unter
-  Einstellungen > Catawiki > Heimrechner-Token.
+  LEGO_REMOTE_SCAN_TOKEN auf denselben Wert setzen wie REMOTE_SCAN_TOKEN
+  in backend/.env auf dem Server.
 
   Keine Adminrechte noetig; die Aufgabe laeuft als angemeldeter Benutzer.
 
@@ -56,13 +56,13 @@ if (-not (Test-Path $configFile)) {
     [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
     $token = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
     @(
-        "# Catawiki-Heimrechner-Scan. Token identisch in der App eintragen:",
-        "# Einstellungen > Catawiki > Heimrechner-Token",
+        "# Catawiki-Heimrechner-Scan. Token identisch auf dem Server eintragen:",
+        "# REMOTE_SCAN_TOKEN in backend/.env",
         "LEGO_API_URL=$ApiUrl",
         "LEGO_REMOTE_SCAN_TOKEN=$token"
     ) | Set-Content -Path $configFile -Encoding utf8
     Write-Host "Konfiguration angelegt: $configFile"
-    Write-Host "Token fuer die App (Einstellungen > Catawiki > Heimrechner-Token):"
+    Write-Host "Token fuer den Server (REMOTE_SCAN_TOKEN in backend/.env):"
     Write-Host "  $token"
 }
 

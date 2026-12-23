@@ -20,7 +20,7 @@ Konfiguration (Umgebung oder Datei ~/.lego-arbitrage/home-scan.env,
 Zeilen KEY=VALUE):
 
     LEGO_API_URL=<Adresse der App mit Basispfad, im Container http://127.0.0.1:8000>
-    LEGO_REMOTE_SCAN_TOKEN=<derselbe Wert wie Einstellungen > Catawiki > Heimrechner-Token>
+    LEGO_REMOTE_SCAN_TOKEN=<derselbe Wert wie REMOTE_SCAN_TOKEN in backend/.env>
 
 Ohne Auftrag endet ein Lauf nach einer Anfrage. Der fruehere Windows-Weg
 (scripts/install-catawiki-home-scan.ps1) gilt nur noch, falls Prod wieder in
