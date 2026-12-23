@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from app.api.routes.inventory import SplitRequest, copy_item_photos, prorate_purchase, split_inventory_item
+from app.api.routes.inventory import SplitRequest, copy_item_photos, split_inventory_item
 
 
 def _photo(filename, sort_order=0):
@@ -44,30 +44,6 @@ def test_missing_source_file_is_skipped(tmp_path):
     result = copy_item_photos([_photo("fehlt.jpg")], source, target)
 
     assert result == []
-
-
-def test_prorate_purchase_keeps_totals():
-    """Proratierung erhält Gesamtkostengenau."""
-    (new_price, new_ship), (rest_price, rest_ship) = prorate_purchase(90.0, 6.0, 3, 1)
-    assert (new_price, new_ship) == (30.0, 2.0)
-    assert (rest_price, rest_ship) == (60.0, 4.0)
-    assert new_price + rest_price == 90.0
-    assert new_ship + rest_ship == 6.0
-
-
-def test_prorate_purchase_rounds_correctly():
-    """Proratierung rundet korrekt; Summe bleibt erhalten."""
-    (new_price, new_ship), (rest_price, rest_ship) = prorate_purchase(100.0, 0.0, 3, 1)
-    assert (new_price, new_ship) == (33.33, 0.0)
-    assert (rest_price, rest_ship) == (66.67, 0.0)
-    assert new_price + rest_price == 100.0
-
-
-def test_prorate_purchase_with_none_price():
-    """Proratierung mit None für buy_price."""
-    (new_price, new_ship), (rest_price, rest_ship) = prorate_purchase(None, 0.0, 3, 1)
-    assert (new_price, new_ship) == (None, 0.0)
-    assert (rest_price, rest_ship) == (None, 0.0)
 
 
 class _SplitSession:
@@ -163,16 +139,36 @@ async def test_split_rejects_bad_quantity():
         assert exc.value.status_code == 400
 
 
-async def test_split_prorates_and_reduces():
-    item = _source_item()
+@pytest.mark.parametrize("split_quantity", [1, 2])
+async def test_split_keeps_unit_costs_on_both_parts(split_quantity):
+    """buy_price/buy_shipping gelten pro Stueck: Teilen aendert nur die Menge (#40)."""
+    item = _source_item(buy_price=17.28, buy_shipping=1.68, quantity=3)
+    session = _SplitSession(item)
+
+    response = await split_inventory_item(1, SplitRequest(split_quantity=split_quantity), session)
+
+    assert (item.quantity, item.buy_price, item.buy_shipping) == (3 - split_quantity, 17.28, 1.68)
+    assert (response.quantity, response.buy_price, response.buy_shipping) == (split_quantity, 17.28, 1.68)
+    assert response.listings == []
+
+
+async def test_split_keeps_unit_profit_on_both_parts():
+    """Marktwert gilt pro Stueck; zu niedrige Kaufkosten ergaeben einen Scheingewinn."""
+    item = _source_item(buy_price=10.0, buy_shipping=0.0, quantity=18, current_market_price=19.0)
     session = _SplitSession(item)
 
     response = await split_inventory_item(1, SplitRequest(split_quantity=1), session)
 
-    assert item.quantity == 2
-    assert item.buy_price == 60.0
-    assert item.buy_shipping == 4.0
-    assert response.quantity == 1
-    assert response.buy_price == 30.0
-    assert response.buy_shipping == 2.0
-    assert response.listings == []
+    assert (item.unrealized_profit, item.unrealized_roi_percent) == (9.0, 90.0)
+    assert (response.unrealized_profit, response.unrealized_roi_percent) == (9.0, 90.0)
+
+
+async def test_split_without_buy_price_stays_without():
+    item = _source_item(buy_price=None, buy_shipping=0.0)
+    session = _SplitSession(item)
+
+    response = await split_inventory_item(1, SplitRequest(split_quantity=1), session)
+
+    assert item.buy_price is None
+    assert response.buy_price is None
+    assert response.total_invested is None

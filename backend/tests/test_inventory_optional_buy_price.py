@@ -122,6 +122,32 @@ async def test_portfolio_summary_mixes_priced_and_unpriced():
 
 
 @pytest.mark.asyncio
+async def test_portfolio_summary_multiplies_by_quantity():
+    """Kaufkosten und Marktwert gelten pro Stueck, die Summen fuer den ganzen Bestand."""
+    summary = await portfolio_summary(session=_SummarySession([
+        _item(quantity=3, buy_price=10.0, buy_shipping=2.0, current_market_price=20.0),
+        _item(quantity=2, buy_price=None, current_market_price=80.0),
+        _item(quantity=4, buy_price=5.0, current_market_price=None),
+    ]))
+
+    assert summary.total_invested == 56.0  # 3 * 12 + 4 * 5
+    assert summary.current_value == 240.0  # 3 * 20 + 2 * 80 + 4 * 5 (Kaufkosten als Ersatz)
+    assert summary.unrealized_profit == 24.0  # 3 * (20 - 12)
+    assert summary.unrealized_roi_percent == 42.9
+    assert summary.holding_items == 3  # Posten, nicht Stueck
+
+
+@pytest.mark.asyncio
+async def test_portfolio_summary_money_is_unchanged_by_a_split():
+    unit = dict(buy_price=17.28, buy_shipping=1.68, current_market_price=24.43)
+    whole = await portfolio_summary(session=_SummarySession([_item(quantity=3, **unit)]))
+    parts = await portfolio_summary(session=_SummarySession([_item(quantity=2, **unit), _item(quantity=1, **unit)]))
+
+    for field in ("total_invested", "current_value", "unrealized_profit", "unrealized_roi_percent"):
+        assert getattr(parts, field) == getattr(whole, field)
+
+
+@pytest.mark.asyncio
 async def test_portfolio_summary_ignores_drafts():
     holding_item = _item(status="HOLDING", buy_price=100.0, buy_shipping=5.0, current_market_price=150.0)
     draft_item = _item(status="DRAFT", buy_price=999.0, buy_shipping=0.0, current_market_price=999.0)
