@@ -1,6 +1,7 @@
 """Stilllegung des Kleinanzeigen-Browserwegs gegen echte Zeilen (CI migriert nur eine leere DB)."""
 
 import importlib.util
+import logging
 from pathlib import Path
 
 import pytest
@@ -11,12 +12,12 @@ from alembic.operations import Operations
 VERSIONS = Path(__file__).resolve().parents[1] / "alembic" / "versions"
 
 
-def _run(conn, filename):
+def _run(conn, filename, step="upgrade"):
     spec = importlib.util.spec_from_file_location(filename, VERSIONS / f"{filename}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.op = Operations(MigrationContext.configure(conn))
-    module.upgrade()
+    getattr(module, step)()
 
 
 @pytest.fixture
@@ -77,3 +78,16 @@ def test_running_job_aborts_without_changes(conn):
 
     assert [r.status for r in _rows(conn)] == ["DRAFT_SAVED", "IN_PROGRESS", "APPROVED"]
     assert "ka_autopost_without_approval" in _settings(conn)
+
+
+def test_drop_logs_rows_and_downgrade_restores_the_empty_table(conn, caplog):
+    caplog.set_level(logging.INFO, logger="alembic.runtime.migration")
+
+    _run(conn, "f4c7a9d2e316_listing_posting_jobs_drop")
+
+    assert "listing_posting_jobs" not in sa.inspect(conn).get_table_names()
+    assert '"listing_id": 38' in caplog.text and "DRAFT_SAVED" in caplog.text
+
+    _run(conn, "f4c7a9d2e316_listing_posting_jobs_drop", "downgrade")
+    assert _rows(conn) == []
+    assert len(sa.inspect(conn).get_indexes("listing_posting_jobs")) == 4

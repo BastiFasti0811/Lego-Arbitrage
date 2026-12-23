@@ -43,4 +43,4 @@ Sebastian hat am 22.12.2026 entschieden: Die App bereitet nur vor, veröffentlic
 - **Kein Code bedient eine Kleinanzeigen-Seite:** kein Browser, kein Formular, kein Login. Die Deal-Suche liest weiter öffentliche Suchergebnisse per HTTP.
 - **Verkauf auf eBay:** Offene Kleinanzeigen-Anzeigen bleiben eine Checkliste zum Löschen von Hand.
 
-Umsetzung: `app/services/ka_handover.py`, `app/services/listing_photos.py`, `app/api/routes/ka_handover.py`. Entfernt: Service, Routen und CLI des Einstell-Agenten, die Einstellung `ka_autopost_without_approval`, der Skill `kleinanzeigen-einstellen` und `playwright`. Die Tabelle `listing_posting_jobs` ist stillgelegt; das DROP folgt eine Auslieferung später (expand/contract, [deploy.md](../deploy.md#deploy)).
+Umsetzung: `app/services/ka_handover.py`, `app/services/listing_photos.py`, `app/api/routes/ka_handover.py`. Entfernt: Service, Routen und CLI des Einstell-Agenten, die Einstellung `ka_autopost_without_approval`, der Skill `kleinanzeigen-einstellen` und `playwright`. Die Tabelle `listing_posting_jobs` wurde erst stillgelegt und eine Auslieferung später gelöscht (expand/contract, [deploy.md](../deploy.md#deploy)).
