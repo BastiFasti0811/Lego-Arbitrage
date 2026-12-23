@@ -25,8 +25,13 @@ export function InventorySellDialog({
         </div>
         <div className="space-y-3">
           <div>
-            <label className="block text-text-muted text-xs mb-1">Verkaufspreis ({EURO})</label>
-            <input type="number" step="0.01" value={sellPrice} onChange={(e) => setSellPrice(e.target.value)} autoFocus className="w-full bg-bg-primary border border-border rounded-lg px-3 py-2 text-text-primary font-[family-name:var(--font-mono)]" />
+            <label htmlFor="sell-price" className="block text-text-muted text-xs mb-1">Gesamterlös ({EURO})</label>
+            <input id="sell-price" aria-describedby={sellModal.quantity > 1 ? "sell-price-hint" : undefined} type="number" step="0.01" value={sellPrice} onChange={(e) => setSellPrice(e.target.value)} autoFocus className="w-full bg-bg-primary border border-border rounded-lg px-3 py-2 text-text-primary font-[family-name:var(--font-mono)]" />
+            {sellModal.quantity > 1 && (
+              <p id="sell-price-hint" className="text-text-muted text-xs mt-1">
+                Für alle {sellModal.quantity} Stück zusammen, nicht pro Stück.
+              </p>
+            )}
           </div>
           <div>
             <label className="block text-text-muted text-xs mb-1">Verkaufsdatum</label>

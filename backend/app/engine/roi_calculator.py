@@ -91,6 +91,39 @@ def calculate_ebay_fees(selling_price: float) -> tuple[float, float]:
     return round(provision, 2), round(payment, 2)
 
 
+@dataclass
+class RealizedSale:
+    """Ergebnis eines abgeschlossenen Verkaufs ueber alle verkauften Stuecke."""
+
+    purchase_price: float  # Kaufpreis x Menge
+    purchase_shipping: float  # Versand x Menge
+    selling_costs: float
+    profit: float
+    roi_percent: float
+
+
+def calculate_realized_sale(
+    total_revenue: float, unit_price: float, unit_shipping: float | None, quantity: int | None
+) -> RealizedSale:
+    """Gesamterloes gegen die Kaufkosten aller verkauften Stuecke rechnen.
+
+    `total_revenue` gilt fuer den ganzen Verkauf, `unit_price` und
+    `unit_shipping` gelten pro Stueck (wie im Inventar gespeichert)."""
+    pieces = quantity or 1
+    purchase_price = unit_price * pieces
+    purchase_shipping = (unit_shipping or 0) * pieces
+    invested = purchase_price + purchase_shipping
+    selling_costs = sum(calculate_ebay_fees(total_revenue))
+    profit = total_revenue - invested - selling_costs
+    return RealizedSale(
+        purchase_price=round(purchase_price, 2),
+        purchase_shipping=round(purchase_shipping, 2),
+        selling_costs=round(selling_costs, 2),
+        profit=round(profit, 2),
+        roi_percent=round(profit / invested * 100, 1) if invested > 0 else 0,
+    )
+
+
 def calculate_roi(
     purchase_price: float,
     market_price: float,
