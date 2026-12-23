@@ -24,7 +24,9 @@ Zweiter Weg ins Inventar neben der Foto-first-Anlage in der App. Spec: `docs/sup
 2. **Sichten**: Jedes Foto in `Eingang/arbeit` mit dem Read-Tool ansehen. Bei mehr als etwa 30 Fotos auf parallele Subagents aufteilen (Datei-Liste, Rückgabe: Artikel, Setnummer, Zustand, Menge, Mängel, Sicherheit). Gruppierung aus `gruppen.json` ist ein Vorschlag — bei Lego über die Setnummer korrigieren, sonst über den Bildinhalt.
 3. **Abgleichen**:
    - Prod-Inventar lesen (read-only SQL, siehe unten). Lego über `set_number`, sonst über den Namen.
-   - Eigene Anzeigen lesen: Kleinanzeigen „Meine Anzeigen" und eBay-Verkäufercockpit im Browser. Nur lesen.
+   - Eigene Anzeigen aus der App lesen: Listings mit Status `ACTIVE` oder `PAUSED` (read-only SQL, siehe unten).
+   - eBay zusätzlich im Verkäufercockpit im Browser prüfen. Nur lesen.
+   - Kleinanzeigen-Seiten öffnet kein Agent, auch nicht zum Lesen (ADR 0002). Den Abgleich mit „Meine Anzeigen" macht Sebastian von Hand; in der Tabelle darauf hinweisen, dass die Spalte „schon inseriert" für Kleinanzeigen nur den Stand der App zeigt.
 4. **Tabelle vorlegen**: je Artikel Bezeichnung, Warengruppe, Zustand, Menge, Anzahl Fotos, schon im Inventar, schon inseriert, geplante Aktion. Abweichungen und Unsicherheiten ausdrücklich nennen.
 5. **Nach Freigabe importieren**: `manifest.json` schreiben, Fotos daneben legen — bei Lego-Artikeln die Fotodateien wenn möglich nach der Setnummer benennen (z.B. `75893.jpg` statt `PXL_...jpg`), das macht den Posten in der Foto-Ablage auf Anhieb erkennbar — Sicherungs-Dump ziehen, Probelauf, dann `--apply`.
    **Freistellen (Lego, vor dem Probelauf):** Nachdem Manifest und Fotos im Import-Verzeichnis liegen, die Fotos vorn/hinten lokal freistellen (Ticket #43, kein externer Dienst):
@@ -67,6 +69,11 @@ ssh lego-prod 'D=/mnt/HC_Volume_105179687/lego-arbitrage/backups/manual; mkdir -
 Bestand lesen (read-only):
 ```
 ssh lego-prod "docker exec -e PGOPTIONS='-c default_transaction_read_only=on' lego-postgres-prod psql -U lego -d lego_arbitrage --csv -c 'SELECT id, set_number, item_type, product_group, set_name, condition, quantity, status, storage_location FROM inventory_items ORDER BY id;'"
+```
+
+Eigene laufende Anzeigen lesen (read-only):
+```
+ssh lego-prod "docker exec -e PGOPTIONS='-c default_transaction_read_only=on' lego-postgres-prod psql -U lego -d lego_arbitrage --csv -c \"SELECT l.id, l.item_id, i.set_number, i.set_name, l.platform, l.status, l.title, l.current_price, l.url FROM listings l JOIN inventory_items i ON i.id = l.item_id WHERE l.status IN ('ACTIVE','PAUSED') ORDER BY l.id;\""
 ```
 
 Import (Verzeichnis mit `manifest.json` und Fotos):

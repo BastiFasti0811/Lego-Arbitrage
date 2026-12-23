@@ -50,6 +50,7 @@ def export_photos(item: InventoryItem, storage_root: Path, target_dir: Path) -> 
         with Image.open(source) as img:
             img = _flatten(ImageOps.exif_transpose(img))
             img.thumbnail((PHOTO_MAX_DIMENSION, PHOTO_MAX_DIMENSION))
+            img.info.pop("comment", None)  # Pillow schreibt ihn sonst ins neue JPEG
             target = target_dir / f"{len(written) + 1:02d}.jpg"
             img.save(target, "JPEG", quality=PHOTO_JPEG_QUALITY, optimize=True)
         written.append(target)

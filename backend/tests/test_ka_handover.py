@@ -189,6 +189,19 @@ def test_export_stops_at_upload_limit_and_skips_missing_files(db, tmp_path):
     assert len(export_photos(item, tmp_path, tmp_path / "out")) == MAX_PHOTOS
 
 
+def test_export_drops_jpeg_comment(db, tmp_path):
+    _, item = _draft(db, photos=("k.jpg",))
+    source = tmp_path / str(item.id) / "k.jpg"
+    source.parent.mkdir(parents=True)
+    Image.new("RGB", (100, 100)).save(source, "JPEG", comment=b"GEHEIM")
+    with Image.open(source) as original:
+        assert original.info["comment"] == b"GEHEIM"
+    [path] = export_photos(item, tmp_path, tmp_path / "out")
+    with Image.open(path) as img:
+        assert "comment" not in img.info
+    assert b"GEHEIM" not in path.read_bytes()
+
+
 def test_transparent_png_gets_white_background(db, tmp_path):
     _, item = _draft(db, photos=("t.png",))
     source = tmp_path / str(item.id) / "t.png"
