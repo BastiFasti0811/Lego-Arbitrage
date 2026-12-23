@@ -27,6 +27,17 @@ Datenschutz: rembg rechnet lokal mit onnxruntime; einmalig laedt es die Modellda
 von den GitHub-Releases des rembg-Projekts nach `~/.rembg`. Die rembg-Backends
 `withoutbg` und `atlascloud` schicken Bilder an Fremdserver und sind gesperrt.
 
+Speicher: Vor dem Laden des Modells prueft das Tool den freien Arbeitsspeicher
+(MemAvailable aus /proc/meminfo) und bricht mit Meldung ab, wenn er fuer das Modell
+plus Reserve nicht reicht (Ticket #55). Auf victus laufen die Prod-Container mit;
+ein Lauf, der in den Swap faellt, bremst sie aus. `--ohne-ram-pruefung` schaltet
+die Pruefung ab.
+
+Namen: Gibt es im Ordner Fotos mit gleichem Stamm (`a.jpg` und `a.png`), steht die
+Endung im Ausgabenamen (`a_jpg_frei.png`, `a_png_frei.png`), damit keine Kopie die
+andere ueberschreibt. Bleiben trotzdem zwei Fotos mit demselben Ausgabenamen, bricht
+der Lauf vor dem ersten Foto ab.
+
 Grenze: Bei Fensterkartons (Figur hinter Klarsichtfolie) stellen alle getesteten
 Modelle nur die Figur frei und verwerfen den Karton. Das Tool warnt deshalb, wenn
 der Vordergrund weniger als ein Fuenftel des Bildes ausmacht; die weissen Fassungen
@@ -61,6 +72,17 @@ MAX_PHOTOS_PER_ITEM = 8
 PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 CUT_SUFFIX = "_frei"
 WHITE_SUFFIX = "_weiss"
+# Spitzenbedarf in GiB je Modell (onnxruntime ohne Arena). birefnet-general gemessen
+# 23.12.2026 (~8 GB); die anderen sind Schaetzungen nach Modellgroesse, grosszuegig.
+MODEL_RAM_GIB = {
+    "birefnet-general": 8.0,
+    "birefnet-general-lite": 5.0,
+    "isnet-general-use": 2.0,
+    "u2net": 2.0,
+}
+# Bleibt fuer Prod-Container und System frei.
+RAM_RESERVE_GIB = 1.5
+_GIB = 1024**3
 _EAN = re.compile(r"(^|[^a-z0-9])ean([^a-z0-9]|$)", re.IGNORECASE)
 
 # Bild rein, RGBA-Bild mit Alphamaske raus.
@@ -95,10 +117,60 @@ def stored_share(photo: Path) -> float | None:
         return foreground_share(cut.convert("RGBA"))
 
 
+def _has_namesake(photo: Path) -> bool:
+    """Liegt ein anderes Foto mit gleichem Stamm im Ordner (a.jpg neben a.png)?"""
+    try:
+        siblings = list(photo.parent.iterdir())
+    except FileNotFoundError:
+        return False
+    return any(p.name != photo.name and p.stem == photo.stem and p.suffix.lower() in PHOTO_SUFFIXES for p in siblings)
+
+
 def output_paths(photo: Path) -> tuple[Path, Path]:
+    base = photo.stem
+    if _has_namesake(photo):
+        # a.jpg + a.png ergaeben sonst beide a_frei.png / a_weiss.jpg
+        base = f"{photo.stem}_{photo.suffix.lstrip('.')}"
     return (
-        photo.with_name(f"{photo.stem}{CUT_SUFFIX}.png"),
-        photo.with_name(f"{photo.stem}{WHITE_SUFFIX}.jpg"),
+        photo.with_name(f"{base}{CUT_SUFFIX}.png"),
+        photo.with_name(f"{base}{WHITE_SUFFIX}.jpg"),
+    )
+
+
+def output_collisions(photos: list[Path]) -> list[str]:
+    """Ausgabedateien, die mehr als ein Foto beschreiben wuerde (sollte nie vorkommen)."""
+    owners: dict[Path, str] = {}
+    clashes: list[str] = []
+    for photo in photos:
+        for target in output_paths(photo):
+            other = owners.setdefault(target, photo.name)
+            if other != photo.name:
+                clashes.append(f"{target.name} ({other} und {photo.name})")
+    return clashes
+
+
+def available_memory() -> int | None:
+    """Verfuegbarer Arbeitsspeicher in Byte (MemAvailable), None ohne /proc/meminfo."""
+    try:
+        text = Path("/proc/meminfo").read_text(encoding="ascii")
+    except OSError:
+        return None
+    match = re.search(r"^MemAvailable:\s+(\d+) kB", text, re.MULTILINE)
+    return int(match.group(1)) * 1024 if match else None
+
+
+def memory_problem(model: str, available: int | None) -> str | None:
+    """Fehlermeldung, wenn der freie Speicher fuer das Modell nicht reicht, sonst None."""
+    if available is None:
+        return None
+    needed = MODEL_RAM_GIB.get(model, max(MODEL_RAM_GIB.values())) + RAM_RESERVE_GIB
+    if available >= needed * _GIB:
+        return None
+    return (
+        f"Zu wenig freier Arbeitsspeicher fuer {model}: {available / _GIB:.1f} GiB verfuegbar, "
+        f"gebraucht ~{needed:.1f} GiB (Modell plus {RAM_RESERVE_GIB:.1f} GiB Reserve fuer Prod). "
+        "Abgebrochen, bevor das Modell geladen wurde. Speicher freimachen, spaeter erneut "
+        "starten, ein kleineres --modell waehlen oder bewusst --ohne-ram-pruefung."
     )
 
 
@@ -183,6 +255,9 @@ def run(
     overwrite: bool = False,
 ) -> CutoutResult:
     todo, ean = candidates(directory, names, skip or set())
+    clashes = output_collisions(todo)
+    if clashes:
+        raise ValueError("Gleiche Ausgabenamen, nichts freigestellt: " + ", ".join(clashes))
     result = CutoutResult(skipped_ean=ean)
     for photo in todo:
         if not photo.exists():
@@ -245,12 +320,25 @@ def main() -> None:
     parser.add_argument("--ohne", action="append", default=[], help="Dateiname nicht freistellen (EAN-Foto)")
     parser.add_argument("--neu", action="store_true", help="vorhandene Kopien ueberschreiben")
     parser.add_argument("--modell", default=MODEL)
+    parser.add_argument(
+        "--ohne-ram-pruefung", action="store_true", help="nicht vorher pruefen, ob der Arbeitsspeicher reicht"
+    )
     args = parser.parse_args()
 
     manifest_path = args.directory / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else None
     names = manifest_photo_names(manifest, all_items=args.alle) if manifest else None
     skip = set(args.ohne)
+
+    if args.ohne_ram_pruefung:
+        print("RAM-Pruefung abgeschaltet (--ohne-ram-pruefung)")
+    else:
+        available = available_memory()
+        if available is None:
+            print("Hinweis: freier Arbeitsspeicher nicht lesbar (/proc/meminfo), Pruefung uebersprungen")
+        problem = memory_problem(args.modell, available)
+        if problem:
+            parser.exit(3, f"Fehler: {problem}\n")
 
     started = time.perf_counter()
     remover = rembg_remover(args.modell)
