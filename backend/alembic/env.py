@@ -22,10 +22,19 @@ if config.config_file_name is not None:
 
 target_metadata = Base.metadata
 
+# Stillgelegt, das DROP folgt erst in der naechsten Auslieferung (expand/contract,
+# docs/deploy.md): Der vorige Code braucht die Tabelle nach einem Rollback noch.
+# `alembic check` wuerde sie sonst als "drop it" melden.
+RETIRED_TABLES = {"listing_posting_jobs"}
+
+
+def include_object(obj, name, type_, reflected, compare_to) -> bool:
+    return not (type_ == "table" and reflected and name in RETIRED_TABLES)
+
 
 def run_migrations_offline() -> None:
     url = config.get_main_option("sqlalchemy.url")
-    context.configure(url=url, target_metadata=target_metadata, literal_binds=True)
+    context.configure(url=url, target_metadata=target_metadata, literal_binds=True, include_object=include_object)
     with context.begin_transaction():
         context.run_migrations()
 
@@ -37,7 +46,7 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata)
+        context.configure(connection=connection, target_metadata=target_metadata, include_object=include_object)
         with context.begin_transaction():
             context.run_migrations()
 

@@ -1,7 +1,8 @@
+import { useState } from "react";
 import { formatMoney, PHOTO_ICON } from "./inventoryFormat";
 
 // Verkaufs-Cockpit im Inventar-Kopf (Plan KW 45): was als Naechstes
-// fotografiert und eingestellt wird und was heute schon lief.
+// fotografiert und eingestellt wird.
 // Quelle: GET /api/inventory/cockpit (app.services.sales_cockpit).
 
 function CockpitNumber({ label, value, hint, onClick, title }) {
@@ -25,13 +26,42 @@ function CockpitNumber({ label, value, hint, onClick, title }) {
   );
 }
 
-function postingHint(today) {
-  const parts = [`wartend ${today.waiting_approval}`];
-  // Das Tageslimit zaehlt Versuche, nicht nur Erfolge.
-  if (today.started > today.posted) parts.push(`${today.started}/${today.max_per_day} Versuche`);
-  if (today.queued > 0) parts.push(`${today.queued} freigegeben`);
-  if (today.failed > 0) parts.push(`${today.failed} fehlgeschlagen`);
-  return parts.join(" · ");
+const TASK_LIMIT = 5;
+
+// Aufgaben "Anzeige einstellen": Kleinanzeigen-Entwuerfe, einstellbereite zuerst.
+function PostingTasks({ tasks, onOpen }) {
+  const [showAll, setShowAll] = useState(false);
+  if (tasks.length === 0) return null;
+  const visible = showAll ? tasks : tasks.slice(0, TASK_LIMIT);
+  return (
+    <div className="mt-4 pt-3 border-t border-border/50">
+      <h2 id="posting-tasks-heading" className="text-text-muted text-xs uppercase tracking-wider mb-2">
+        Anzeige einstellen ({tasks.length})
+      </h2>
+      <ul className="space-y-2" aria-labelledby="posting-tasks-heading">
+        {visible.map((task) => (
+          <li key={task.listing_id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="text-text-primary text-sm flex-1 min-w-[10rem] truncate">{task.title}</span>
+            {task.missing.length > 0 && <span className="text-no-go text-xs">{task.missing.join(" · ")}</span>}
+            <span className="font-[family-name:var(--font-mono)] text-sm text-text-primary">{formatMoney(task.price)}</span>
+            <button
+              type="button"
+              onClick={() => onOpen(task)}
+              aria-label={`Übergabepaket öffnen: ${task.title}`}
+              className="text-xs px-3 py-1.5 rounded-lg border border-border text-text-primary hover:border-lego-yellow transition-colors"
+            >
+              Paket öffnen
+            </button>
+          </li>
+        ))}
+      </ul>
+      {tasks.length > TASK_LIMIT && (
+        <button type="button" onClick={() => setShowAll(!showAll)} className="mt-2 text-xs text-text-secondary hover:underline">
+          {showAll ? "Weniger zeigen" : `Alle ${tasks.length} zeigen`}
+        </button>
+      )}
+    </div>
+  );
 }
 
 function NextCandidates({ candidates, withoutPhoto, onPrepare, preparingId }) {
@@ -77,9 +107,8 @@ function NextCandidates({ candidates, withoutPhoto, onPrepare, preparingId }) {
   );
 }
 
-export default function SalesCockpit({ cockpit, onShowWithoutPhoto, onShowReady, onPrepare, preparingId = null }) {
+export default function SalesCockpit({ cockpit, onShowWithoutPhoto, onShowReady, onPrepare, onOpenTask, preparingId = null }) {
   if (!cockpit) return null;
-  const today = cockpit.posting_today;
   return (
     <section aria-label="Verkaufs-Cockpit" className="bg-bg-card border border-border rounded-xl px-4 py-3 mb-6">
       <div className="flex flex-wrap items-start gap-x-8 gap-y-3">
@@ -97,13 +126,8 @@ export default function SalesCockpit({ cockpit, onShowWithoutPhoto, onShowReady,
           onClick={onShowReady}
           title="Entwürfe bereit zum Einstellen in der Liste zeigen"
         />
-        <CockpitNumber
-          label="heute eingestellt"
-          value={`${today.posted}/${today.max_per_day}`}
-          hint={postingHint(today)}
-        />
       </div>
-      {today.block && <p className="text-text-muted text-xs mt-2">{today.block}</p>}
+      <PostingTasks tasks={cockpit.posting_tasks} onOpen={onOpenTask} />
       <NextCandidates
         candidates={cockpit.candidates}
         withoutPhoto={cockpit.lego_without_photo}

@@ -15,14 +15,12 @@ from app.services.sales_cockpit import SalesCockpit, load_cockpit
 router = APIRouter()
 
 
-class PostingTodayResponse(BaseModel):
-    posted: int
-    started: int
-    max_per_day: int
-    waiting_approval: int
-    queued: int
-    failed: int
-    block: str | None
+class PostingTaskResponse(BaseModel):
+    listing_id: int
+    item_id: int
+    title: str
+    price: float | None
+    missing: list[str]
 
 
 class CandidateResponse(BaseModel):
@@ -38,7 +36,7 @@ class SalesCockpitResponse(BaseModel):
     lego_holding: int
     lego_without_photo: int
     drafts_ready: int
-    posting_today: PostingTodayResponse
+    posting_tasks: list[PostingTaskResponse]
     candidates: list[CandidateResponse]
 
 
@@ -47,12 +45,12 @@ def to_response(cockpit: SalesCockpit) -> SalesCockpitResponse:
         lego_holding=cockpit.lego_holding,
         lego_without_photo=cockpit.lego_without_photo,
         drafts_ready=cockpit.drafts_ready,
-        posting_today=PostingTodayResponse(**vars(cockpit.posting_today)),
+        posting_tasks=[PostingTaskResponse(**vars(t)) for t in cockpit.posting_tasks],
         candidates=[CandidateResponse(**vars(c)) for c in cockpit.candidates],
     )
 
 
 @router.get("/cockpit", response_model=SalesCockpitResponse)
 async def sales_cockpit(session: AsyncSession = Depends(get_session)) -> SalesCockpitResponse:
-    """Ohne Foto, Entwuerfe bereit, Einstell-Auftraege heute, die naechsten drei Kandidaten."""
+    """Ohne Foto, Entwuerfe bereit, Aufgaben "Anzeige einstellen", die naechsten drei Kandidaten."""
     return to_response(await load_cockpit(session))

@@ -35,9 +35,9 @@ Liefert den Zielstand (inseriert/30, verkauft/15, Deals je Woche/3). Gezählt we
 
 - **Projekt-Memory** (AgentsRoom): lokaler Spiegel unter `.agentsroom/memory/INDEX.md`, schreiben nur über `memory_save`. Zuerst lesen: `agent-workflow`, `autopilot-nachtbetrieb`, `merge-und-deploy-regel`, `status-docs-drift-fast`.
 - **Backlog** (AgentsRoom): Tickets mit Befund, Schritten und Akzeptanzkriterien. Offene Arbeit steht dort, nicht in dieser Datei.
-- **Entscheidungen:** [adr/](adr/). ADR 0002 mit den Nachträgen 26.10. (Kleinanzeigen per Browser) und 02.11. (eBay per Sell API).
+- **Entscheidungen:** [adr/](adr/). ADR 0002: Kleinanzeigen von Hand mit Übergabepaket (22.12.), eBay per Sell API (02.11.).
 - **Betrieb und Infrastruktur:** [deploy.md](deploy.md), [infrastructure.md](infrastructure.md), [ebay.md](ebay.md).
-- **Skills im Repo:** `.claude/skills/lego-eingang` (Fotos → Inventar), `.claude/skills/kleinanzeigen-einstellen` (Einstell-Aufträge per Browser).
+- **Skills im Repo:** `.claude/skills/lego-eingang` (Fotos → Inventar).
 - **Pläne und Specs:** [plans/](plans/), [superpowers/](superpowers/). Historisch, nicht als Stand lesen.
 
 ## Archiv
@@ -49,4 +49,4 @@ Alte Statusberichte liegen in [archive/](archive/): `STATUS-2026-08-16.md` (Audi
 - Eigener Worktree je Ticket. Im geteilten Baum `/home/sebastian/projekte/privat/Lego-Arbitrage` wechseln andere Sitzungen den Branch: vor jedem Commit `git branch --show-current`.
 - Kein `git reset --hard`, kein `git clean`, kein `git push --force`, kein blindes `git add -A` (CRLF).
 - Keine Secrets in Repo, Tickets, Memory oder Logs. Zugangsdaten stehen nur in `/srv/lego-arbitrage/backend/.env` (0600).
-- Nie automatisch kaufen oder bieten. Einstellen nur auf den in ADR 0002 freigegebenen Wegen.
+- Nie automatisch kaufen oder bieten. Kleinanzeigen nie per Browser-Automation bedienen; Einstellen nur auf den in ADR 0002 freigegebenen Wegen.

@@ -81,104 +81,60 @@ function ActivateForm({ itemId, platform, onDone }) {
   );
 }
 
-const POSTING_STATUS_TEXT = {
-  REQUESTED: "Wartet auf deine Freigabe",
-  APPROVED: "Freigegeben — der Agent stellt ihn beim nächsten Lauf ein",
-  IN_PROGRESS: "Agent füllt gerade das Formular",
-  POSTED: "Eingestellt",
-  DRAFT_SAVED: "Testlauf fertig: Formular gefüllt, nicht veröffentlicht",
-  FAILED: "Fehlgeschlagen",
-  CANCELLED: "Abgebrochen",
-};
-const OPEN_POSTING = new Set(["REQUESTED", "APPROVED", "IN_PROGRESS"]);
-
-// Nachtrag ADR 0002: Ein Agent stellt den Entwurf in Sebastians eingeloggtem
-// Chrome ein. Hier nur Auftrag, Freigabe, Abbruch — Loeschen gibt es nicht.
-function AutoPostPanel({ item, listing, onDone }) {
+// Aufgabe "Anzeige einstellen" (ADR 0002): Die App liefert Titel, Text, Preis,
+// Kategorie und Fotos, eingestellt wird von Hand. Erledigt mit der URL unten.
+export function HandoverPanel({ item, listing }) {
   const toast = useToast();
-  const queryClient = useQueryClient();
-  const queryKey = ["posting-jobs", listing.id];
-  const { data: jobs = [] } = useQuery({
-    queryKey,
-    queryFn: () => api.listPostingJobs(item.id, listing.id),
-    refetchInterval: (query) => (query.state.data?.some((job) => OPEN_POSTING.has(job.status)) ? 30000 : false),
+  const { data: handover, error } = useQuery({
+    // Preis und Text gehoeren zum Schluessel, damit das Paket Aenderungen am Entwurf zeigt.
+    queryKey: ["handover", listing.id, listing.title, listing.body, listing.current_price, item.photos?.length ?? 0],
+    queryFn: () => api.getHandover(item.id, listing.id),
+    retry: false,
   });
-  const latest = jobs[0];
-  const refresh = () => {
-    queryClient.invalidateQueries({ queryKey });
-    onDone();
+  const copy = async (label, value) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast.success(`${label} kopiert`);
+    } catch {
+      toast.error("Kopieren hat der Browser verweigert — Text markieren und mit Strg+C kopieren");
+    }
   };
-  const onError = (err) => toast.error(err.message);
-  const requestJob = useMutation({
-    mutationFn: (dryRun) => api.requestPosting(item.id, listing.id, dryRun),
-    onSuccess: (job) => {
-      toast.success(job.status === "REQUESTED" ? "Auftrag angelegt — bitte freigeben" : "Auftrag angelegt");
-      refresh();
-    },
-    onError,
-  });
-  const approve = useMutation({
-    mutationFn: (jobId) => api.approvePosting(jobId),
-    onSuccess: () => {
-      toast.success("Freigegeben");
-      refresh();
-    },
-    onError,
-  });
-  const cancel = useMutation({
-    mutationFn: (jobId) => api.cancelPosting(jobId),
-    onSuccess: () => {
-      toast.info("Auftrag abgebrochen");
-      refresh();
-    },
-    onError,
-  });
-  const busy = requestJob.isPending || approve.isPending || cancel.isPending;
-  const open = latest && OPEN_POSTING.has(latest.status);
 
   return (
-    <div className="rounded-lg border border-border p-3 space-y-2">
-      <p className="text-xs text-text-secondary">
-        Automatisch einstellen (Chrome auf victus, höchstens 3 am Tag). Die ersten 3 Anzeigen gehen nur mit deiner Freigabe raus.
-      </p>
-      {latest && (
-        <p className="text-xs text-text-primary">
-          {latest.dry_run ? "Testlauf: " : ""}
-          {POSTING_STATUS_TEXT[latest.status] || latest.status}
-          {latest.error ? ` — ${latest.error}` : ""}
-          {latest.result_url && (
-            <>
-              {" · "}
-              <a href={latest.result_url} target="_blank" rel="noreferrer" className="underline">Anzeige {"↗"}</a>
-            </>
+    <section aria-label="Aufgabe: Anzeige einstellen" className="rounded-lg border border-border p-3 space-y-2">
+      <p className="text-sm font-bold text-text-primary">Aufgabe: Anzeige einstellen</p>
+      {error && <p className="text-xs text-no-go">{error.message}</p>}
+      {handover && (
+        <>
+          {handover.missing.length > 0 && (
+            <p className="text-xs text-no-go">Fehlt noch: {handover.missing.join(" · ")}</p>
           )}
-        </p>
+          <dl className="text-xs text-text-primary grid grid-cols-[5rem_1fr] gap-x-2 gap-y-1">
+            <dt className="text-text-secondary">Titel</dt>
+            <dd className="select-all">{handover.title}</dd>
+            <dt className="text-text-secondary">Preis</dt>
+            <dd>{handover.price} € {handover.price_type}</dd>
+            <dt className="text-text-secondary">Kategorie</dt>
+            <dd>{handover.category || "Vorschlag von Kleinanzeigen prüfen"}</dd>
+            <dt className="text-text-secondary">Zustand</dt>
+            <dd>{handover.condition || "—"}</dd>
+          </dl>
+          <div className="flex flex-wrap items-center gap-2">
+            <a href={api.handoverZipUrl(item.id, listing.id)} download className={SMALL_BUTTON}>
+              Paket laden (ZIP, {handover.photo_count} Foto{handover.photo_count === 1 ? "" : "s"})
+            </a>
+            <button type="button" onClick={() => copy("Titel", handover.title)} className={SMALL_BUTTON}>Titel kopieren</button>
+            <button type="button" onClick={() => copy("Beschreibung", handover.body)} className={SMALL_BUTTON}>
+              Beschreibung kopieren
+            </button>
+            <a href={handover.create_url} target="_blank" rel="noreferrer" className={SMALL_BUTTON}>
+              Anzeige aufgeben {"↗"}
+            </a>
+          </div>
+          <p className="text-xs text-text-secondary">Danach die Anzeigen-URL unten eintragen und aktiv schalten.</p>
+        </>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        {!open && (
-          <>
-            <button type="button" disabled={busy} onClick={() => requestJob.mutate(false)} className={`${SMALL_BUTTON} disabled:opacity-50`}>
-              Automatisch einstellen
-            </button>
-            <button type="button" disabled={busy} onClick={() => requestJob.mutate(true)} className={`${SMALL_BUTTON} disabled:opacity-50`}>
-              Testlauf (nicht veröffentlichen)
-            </button>
-          </>
-        )}
-        {open && latest.status === "REQUESTED" && (
-          <button type="button" disabled={busy} onClick={() => approve.mutate(latest.id)}
-            className="text-xs px-3 py-1.5 rounded-lg font-bold bg-lego-yellow text-black hover:bg-lego-yellow/90 disabled:opacity-50">
-            Diese Anzeige freigeben
-          </button>
-        )}
-        {open && latest.status !== "IN_PROGRESS" && (
-          <button type="button" disabled={busy} onClick={() => cancel.mutate(latest.id)}
-            className="text-xs px-2 py-1 rounded text-no-go hover:underline disabled:opacity-50">
-            Auftrag abbrechen
-          </button>
-        )}
-      </div>
-    </div>
+    </section>
   );
 }
 
@@ -281,19 +237,24 @@ function DraftPanel({ item, listing, onDone }) {
         <p className="text-sm font-bold text-text-primary select-all">{listing.title || "— kein Titel —"}</p>
         <p className="text-xs text-text-secondary whitespace-pre-wrap select-all">{listing.body}</p>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={handleCopy} className={SMALL_BUTTON}>Text kopieren</button>
-          <button type="button" onClick={handlePhotos} className={SMALL_BUTTON}>
-            Fotos laden ({photoCount})
-          </button>
-          <a href={platformCreateUrl(item, listing.platform)} target="_blank" rel="noreferrer" className={SMALL_BUTTON}>
-            {platformLabel} öffnen {"↗"}
-          </a>
+          {/* Kleinanzeigen: das Übergabepaket darunter hat eigene Knöpfe mit gekürztem Titel und fertigen Fotos. */}
+          {listing.platform !== "KLEINANZEIGEN" && (
+            <>
+              <button type="button" onClick={handleCopy} className={SMALL_BUTTON}>Text kopieren</button>
+              <button type="button" onClick={handlePhotos} className={SMALL_BUTTON}>
+                Fotos laden ({photoCount})
+              </button>
+              <a href={platformCreateUrl(item, listing.platform)} target="_blank" rel="noreferrer" className={SMALL_BUTTON}>
+                {platformLabel} öffnen {"↗"}
+              </a>
+            </>
+          )}
           <button type="button" onClick={() => refreshText.mutate()} disabled={busy} className={`${SMALL_BUTTON} disabled:opacity-50`}>
             {refreshText.isPending ? "Claude schreibt …" : "Text neu"}
           </button>
         </div>
       </div>
-      {listing.platform === "KLEINANZEIGEN" && <AutoPostPanel item={item} listing={listing} onDone={onDone} />}
+      {listing.platform === "KLEINANZEIGEN" && <HandoverPanel item={item} listing={listing} />}
       {listing.platform === "EBAY" && <EbayApiPanel item={item} listing={listing} onDone={onDone} />}
       <form
         className="space-y-2"

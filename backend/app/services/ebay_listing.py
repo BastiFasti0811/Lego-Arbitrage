@@ -38,9 +38,9 @@ from app.domain.condition import normalize_condition
 from app.engine.roi_calculator import calculate_ebay_fees
 from app.models.inventory import InventoryItem, InventoryItemType, InventoryStatus
 from app.models.listing import OPEN_LISTING_STATUSES, Listing, ListingPlatform, ListingStatus
-from app.models.listing_posting_job import ListingPostingJob, PostingJobStatus
 from app.models.settings import AppSetting
 from app.services.ebay_api import EbayClient, EbayError, EbayInputError
+from app.services.listing_photos import export_photos
 from app.services.listing_prepare import ListingPrepareError, activate_draft, check_item_can_be_listed
 
 logger = structlog.get_logger()
@@ -193,8 +193,6 @@ async def resolve_policies(client: EbayClient) -> PolicyIds:
 
 async def upload_photos(client: EbayClient, item: InventoryItem, photo_root: Path) -> list[str]:
     # Gleiche Aufbereitung wie fuer Kleinanzeigen: verkleinert, ohne EXIF (Aufnahmeort).
-    from app.services.ka_posting import export_photos
-
     with tempfile.TemporaryDirectory(prefix="ebay-photos-") as tmp:
         paths = export_photos(item, photo_root, Path(tmp) / "photos")[:EBAY_MAX_PHOTOS]
         if not paths:
@@ -281,7 +279,6 @@ class SaleNotice:
     item_label: str
     price: float
     open_elsewhere: list[tuple[str, str | None]]  # (Plattform, URL)
-    posting_running: bool = False  # Kleinanzeigen-Agent stellt gerade ein
 
 
 @dataclass
@@ -349,30 +346,6 @@ def apply_ebay_sale(item: InventoryItem, listing: Listing, price: float, sold_on
         item.realized_profit = round(profit, 2)
         item.realized_roi_percent = round(profit / invested * 100, 1) if invested > 0 else 0
     return [x for x in item.listings if x is not listing and x.status in OPEN_LISTING_STATUSES]
-
-
-async def _cancel_open_posting_jobs(session: AsyncSession, listing_ids: list[int], now: datetime) -> bool:
-    """Wartende Kleinanzeigen-Auftraege abbrechen. True, wenn einer gerade laeuft:
-    den kann nur der Agent beenden, also muss Sebastian die Anzeige pruefen."""
-    if not listing_ids:
-        return False
-    rows = await session.execute(
-        select(ListingPostingJob).where(
-            ListingPostingJob.listing_id.in_(listing_ids),
-            ListingPostingJob.status.in_(
-                (PostingJobStatus.REQUESTED.value, PostingJobStatus.APPROVED.value, PostingJobStatus.IN_PROGRESS.value)
-            ),
-        )
-    )
-    running = False
-    for job in rows.scalars():
-        if job.status == PostingJobStatus.IN_PROGRESS.value:
-            running = True
-            continue
-        job.status = PostingJobStatus.CANCELLED.value
-        job.finished_at = now
-        job.error = "Auf eBay verkauft"
-    return running
 
 
 def _label(item: InventoryItem) -> str:
@@ -453,8 +426,7 @@ async def sync_sales(session: AsyncSession, client: EbayClient, now: datetime | 
             continue
         price, sold_on = revenue[sku], last_sale[sku]
         others = apply_ebay_sale(item, listing, price, sold_on)
-        running = await _cancel_open_posting_jobs(session, [x.id for x in others], now)
-        result.sold.append(SaleNotice(_label(item), price, [(x.platform, x.url) for x in others], running))
+        result.sold.append(SaleNotice(_label(item), price, [(x.platform, x.url) for x in others]))
         logger.info("ebay.sold", item_id=item.id, listing_id=listing.id, price=price, open_elsewhere=len(others))
 
     if newly_reported:
@@ -486,8 +458,6 @@ def format_sync_message(result: SyncResult) -> str | None:
         for platform, url in sale.open_elsewhere:
             target = url or "ohne Adresse"
             lines.append(f"   ↳ {platform.title()}-Anzeige von Hand löschen: {target}")
-        if sale.posting_running:
-            lines.append("   ↳ Kleinanzeigen-Agent stellt gerade ein — Anzeige prüfen und löschen")
     for text in result.double_sales:
         lines.append(f"🔴 Doppelt verkauft: {text} — Posten war schon anderswo verkauft, eBay-Käufer kontaktieren")
     for text in result.partial:

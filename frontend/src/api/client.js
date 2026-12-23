@@ -226,7 +226,7 @@ export const api = {
   inventoryPhotoUrl: (itemId, photoId) => `${BASE}/inventory/${itemId}/photos/${photoId}`,
   portfolioSummary: () => request("/inventory/summary"),
   goalProgress: () => request("/goals/progress"),
-  // Verkaufs-Cockpit im Inventar-Kopf: ohne Foto, Entwuerfe bereit, Einstell-Auftraege heute, Naechste 3.
+  // Verkaufs-Cockpit im Inventar-Kopf: ohne Foto, Entwuerfe bereit, Aufgaben "Anzeige einstellen", Naechste 3.
   salesCockpit: () => request("/inventory/cockpit"),
   inventoryHistory: () => request("/inventory/history"),
   listListings: (itemId) => request(`/inventory/${itemId}/listings`),
@@ -242,13 +242,9 @@ export const api = {
     request(`/inventory/${itemId}/listings/${listingId}`, { method: "PATCH", body: JSON.stringify(data) }),
   endListing: (itemId, listingId) => request(`/inventory/${itemId}/listings/${listingId}/end`, { method: "POST" }),
   deleteListing: (itemId, listingId) => request(`/inventory/${itemId}/listings/${listingId}`, { method: "DELETE" }),
-  // Kleinanzeigen per Browser (Nachtrag ADR 0002): Auftrag, Freigabe, Abbruch. Kein Loeschen.
-  requestPosting: (itemId, listingId, dryRun) =>
-    request(`/inventory/${itemId}/listings/${listingId}/posting-jobs`, { method: "POST", body: JSON.stringify({ dry_run: !!dryRun }) }),
-  listPostingJobs: (itemId, listingId) => request(`/inventory/${itemId}/listings/${listingId}/posting-jobs`),
-  postingOverview: () => request("/listings/posting-jobs"),
-  approvePosting: (jobId) => request(`/listings/posting-jobs/${jobId}/approve`, { method: "POST" }),
-  cancelPosting: (jobId) => request(`/listings/posting-jobs/${jobId}/cancel`, { method: "POST" }),
+  // Uebergabepaket fuer Kleinanzeigen (ADR 0002): die App bereitet vor, eingestellt wird von Hand.
+  getHandover: (itemId, listingId) => request(`/inventory/${itemId}/listings/${listingId}/handover`),
+  handoverZipUrl: (itemId, listingId) => `${BASE}/inventory/${itemId}/listings/${listingId}/handover.zip`,
   // eBay Sell API (Nachtrag ADR 0002): Status ohne Secrets, Einstellen auf Klick
   ebayStatus: () => request("/listings/ebay/status"),
   publishOnEbay: (itemId, listingId) => request(`/inventory/${itemId}/listings/${listingId}/ebay/publish`, { method: "POST" }),
