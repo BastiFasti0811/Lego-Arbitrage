@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
+from app.domain.stock_location import location_label
 from app.models.base import async_session
 from app.models.inventory import InventoryItem, InventoryItemType, InventoryStatus
 from app.models.listing import ListingPlatform, ListingStatus
@@ -43,7 +44,7 @@ class PackEntry:
     price: float
     price_type: str
     text_source: str
-    storage_location: str | None = None
+    location: str | None = None
     photo_paths: list[Path] = field(default_factory=list)
 
 
@@ -61,6 +62,7 @@ def pick_pack_candidates(items, limit: int = PACK_SIZE) -> list[InventoryItem]:
         if item.status == InventoryStatus.HOLDING.value
         and item.item_type == InventoryItemType.LEGO.value
         and is_unlisted(item)
+        and item.location_box  # ohne Lagerort lehnt prepare_listing_draft ab
         and draft_price(item, None, None) is not None
     ]
     eligible.sort(key=lambda item: (0 if item.photos else 1, -(draft_price(item, None, None) or 0), item.id))
@@ -117,7 +119,7 @@ async def _pack_async() -> dict:
                     price=listing.current_price,
                     price_type=listing.price_type,
                     text_source=prepared.text_source.value,
-                    storage_location=item.storage_location,
+                    location=location_label(item),
                     photo_paths=_photo_paths(item),
                 )
             )

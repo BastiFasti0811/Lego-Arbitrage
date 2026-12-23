@@ -1,4 +1,5 @@
 import { api } from "../api/client";
+import { locationLabel } from "../components/inventory/inventoryFormat";
 
 // Hilfen fuer den Inserat-Weg: vorbereiten, kopieren, Fotos holen, filtern.
 // ADR 0002: hier wird nie etwas eingestellt, nur zugearbeitet.
@@ -109,11 +110,17 @@ export function hasPhoto(item) {
   return (item.photos || []).length > 0;
 }
 
-// Bereit zum Einstellen: Entwurf mit Preis und Foto, noch keine laufende
+// Ohne Kiste kein Listing (Backend: check_item_can_be_listed).
+export function hasLocation(item) {
+  return Boolean(item.location_box);
+}
+
+// Bereit zum Einstellen: Entwurf mit Preis, Foto und Kiste, noch keine laufende
 // Anzeige. Dieselbe Regel zaehlt der Inventar-Kopf ("Entwuerfe bereit").
 export function isReadyToPost(item) {
   return (
     hasPhoto(item) &&
+    hasLocation(item) &&
     !isListed(item) &&
     (item.listings || []).some((x) => x.status === "DRAFT" && Number(x.current_price) > 0)
   );
@@ -160,12 +167,29 @@ export function matchesPhotoFilter(item, filter) {
   return true;
 }
 
+export const LOCATION_FILTERS = [
+  { value: "", label: "Alle" },
+  { value: "without", label: "Ohne Kiste" },
+  { value: "with", label: "Mit Kiste" },
+];
+
+export function matchesLocationFilter(item, filter) {
+  if (filter === "without") return !hasLocation(item);
+  if (filter === "with") return hasLocation(item);
+  return true;
+}
+
 // Alle Listen-Filter zusammen; Typ und Warengruppe filtert schon das Backend.
-export function filterInventory(items, { listingFilter = "", photoFilter = "", search = "" } = {}, now = Date.now()) {
+export function filterInventory(
+  items,
+  { listingFilter = "", photoFilter = "", locationFilter = "", search = "" } = {},
+  now = Date.now(),
+) {
   return (items || []).filter(
     (item) =>
       matchesListingFilter(item, listingFilter, now) &&
       matchesPhotoFilter(item, photoFilter) &&
+      matchesLocationFilter(item, locationFilter) &&
       matchesSearch(item, search),
   );
 }
@@ -174,12 +198,15 @@ function normalize(value) {
   return (value || "").toString().toLocaleLowerCase("de-DE");
 }
 
-// Jedes Wort muss irgendwo vorkommen: "falcon kiste" findet den Falken in Kiste 3.
+// Jedes Wort muss irgendwo vorkommen: "falcon b03" findet den Falken in Kiste B03.
 export function matchesSearch(item, query) {
   const words = normalize(query).split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
   const haystack = normalize(
-    [item.set_number, item.set_name, item.theme, item.product_group, item.storage_location, item.notes].join(" "),
+    [
+      item.sku, item.set_number, item.set_name, item.theme, item.product_group,
+      locationLabel(item), item.storage_location, item.notes,
+    ].join(" "),
   );
   return words.every((word) => haystack.includes(word));
 }

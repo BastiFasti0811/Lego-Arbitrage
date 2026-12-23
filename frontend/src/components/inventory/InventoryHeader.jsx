@@ -1,6 +1,7 @@
 import GoalProgress from "../GoalProgress";
 import StatCard from "../StatCard";
 import ValuationStatus from "../ValuationStatus";
+import PickList from "./PickList";
 import SalesCockpit from "./SalesCockpit";
 import { formatMoney, profitColor } from "./inventoryFormat";
 
@@ -14,6 +15,7 @@ export default function InventoryHeader({
   onGooglePhotos,
   onAdd,
   onShowWithoutPhoto,
+  onShowWithoutLocation,
   onShowReady,
   onPrepareCandidate,
   preparingId,
@@ -22,7 +24,15 @@ export default function InventoryHeader({
     <>
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-2xl font-bold text-text-primary">Inventar</h1>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
+          <a
+            href={`${import.meta.env.BASE_URL}etiketten`}
+            target="_blank"
+            rel="noreferrer"
+            className="bg-bg-card border border-border text-text-primary font-bold px-4 py-2 rounded-lg text-sm hover:border-lego-yellow transition-colors"
+          >
+            Etiketten
+          </a>
           {onGooglePhotos && (
             <button onClick={onGooglePhotos} className="bg-bg-card border border-border text-text-primary font-bold px-4 py-2 rounded-lg text-sm hover:border-lego-blue transition-colors">
               Aus Google Fotos
@@ -36,6 +46,8 @@ export default function InventoryHeader({
           </button>
         </div>
       </div>
+
+      <PickList />
 
       {summary && (
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
@@ -61,6 +73,7 @@ export default function InventoryHeader({
       <SalesCockpit
         cockpit={cockpit}
         onShowWithoutPhoto={onShowWithoutPhoto}
+        onShowWithoutLocation={onShowWithoutLocation}
         onShowReady={onShowReady}
         onPrepare={onPrepareCandidate}
         preparingId={preparingId}

@@ -19,6 +19,15 @@ _Avoid_: Inserat, Anzeige (im Code), Angebot
 **Inserat vorbereiten** (`POST /inventory/{id}/listings/prepare`):
 Der einzige Textweg zum Listing: legt den Entwurf mit KI-Text und Preisvorschlag an oder nimmt den vorhandenen. Fällt die KI aus, steht ein Vorlagentext mit Warnung drin. Nach dem Einstellen von Hand genügt die Anzeigen-URL (`…/activate`), dann ist das Listing ACTIVE mit Datum. Als „inseriert" zählt ein Artikel, sobald eines seiner Listings je ein Einstell-Datum hatte.
 
+**SKU** (`inventory_items.sku`):
+Interne Nummer `L-0042`, aus der Posten-ID beim Anlegen vergeben, danach unveränderlich und nie neu vergeben. Ein abgeteilter Posten bekommt eine eigene. Die eBay-SKU leitet sich davon ab (`L-0042-P-17`). Etiketten: Inventar → „Etiketten" (Druckliste mit Code 39).
+
+**Lagerort** (`location_box`, `location_slot`):
+Kiste (`B03`) und optional Beutel/Fach. Ohne SKU und Kiste kein neues Listing (`check_item_can_be_listed`); laufende Anzeigen bleiben bedienbar. `storage_location` ist der frühere Freitext und nur noch Hinweis, solange die Kiste fehlt.
+
+**Pickzeile** (`pick_requested_at`, `shipped_at`):
+„SKU, Set, Kiste/Fach" im Inventar-Kopf, offen vom Verkauf (eBay-Abgleich oder von Hand) bis „Verschickt". Der Versand gibt den Lagerort frei.
+
 **eBay-Angebot (API)** (`listings.ebay_sku`, `ebay_offer_id`, `ebay_listing_id`):
 Ein eBay-Listing, das die App über die Sell API eingestellt hat (Nachtrag ADR 0002 vom 02.11.2026, docs/ebay.md). Entsteht nur auf Klick „Auf eBay einstellen" im Entwurf, als Festpreisangebot. Übernommene Preisvorschläge gehen sofort an eBay; „Beenden" zieht das Angebot zurück. Der Verkaufsabgleich (alle 30 min) markiert auf eBay Verkauftes im Inventar und meldet offene Anzeigen anderer Kanäle; ist ein Posten anderswo verkauft, endet sein eBay-Angebot. Von Hand eingestellte eBay-Anzeigen haben keine SKU und bleiben außen vor.
 

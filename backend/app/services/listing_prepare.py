@@ -173,6 +173,11 @@ def check_item_can_be_listed(item: InventoryItem) -> None:
         raise ListingPrepareError("Verkaufte Artikel lassen sich nicht neu einstellen")
     if item.status == InventoryStatus.DRAFT.value:
         raise ListingPrepareError("Entwurf zuerst bestaetigen")
+    # Gilt nur fuer neue Listings: laufende Anzeigen kommen hier nicht vorbei.
+    if not item.sku:
+        raise ListingPrepareError("SKU fehlt — Posten einmal bearbeiten und speichern")
+    if not item.location_box:
+        raise ListingPrepareError("Lagerort fehlt — bitte zuerst die Kiste am Posten eintragen")
 
 
 async def write_text(item: InventoryItem, *, platform: str, price: float, price_type: str) -> ListingText:

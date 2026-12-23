@@ -237,6 +237,8 @@ def _draft(db, photo_root, *, photos=2, platform="EBAY", condition="NEW_SEALED",
         condition=condition,
         quantity=quantity,
         status=InventoryStatus.HOLDING.value,
+        location_box="B03",
+        location_slot="2",
     )
     db.add(item)
     db._session.flush()
@@ -266,8 +268,8 @@ def _draft(db, photo_root, *, photos=2, platform="EBAY", condition="NEW_SEALED",
 
 
 def test_sku_is_unique_per_listing_and_separates_sandbox_from_production():
-    assert ebay_sku(7, 12, "sandbox") == "LA-S-7-12"
-    assert ebay_sku(7, 12, "production") == "LA-P-7-12"
+    assert ebay_sku("L-0007", 12, "sandbox") == "L-0007-S-12"
+    assert ebay_sku("L-0007", 12, "production") == "L-0007-P-12"
 
 
 def test_title_fits_ebay_limit_and_cuts_at_word_boundary():
@@ -378,7 +380,7 @@ async def test_publish_runs_inventory_offer_publish_and_activates_listing(db, fa
     async with client:
         url = await ebay_listing.publish_listing(listing, item, client, photo_root=photo_root, today=date(2026, 11, 2))
 
-    sku = f"LA-S-{item.id}-{listing.id}"
+    sku = f"L-{item.id:04d}-S-{listing.id}"
     assert url == "https://www.sandbox.ebay.com/itm/110551234567"
     assert listing.status == ListingStatus.ACTIVE.value
     assert listing.url == url
@@ -429,7 +431,7 @@ async def test_second_attempt_after_failed_publish_reuses_the_offer(db, fake, cl
 
 async def test_publish_finds_an_existing_offer_by_sku(db, fake, client, photo_root):
     listing, item = _draft(db, photo_root)
-    sku = f"LA-S-{item.id}-{listing.id}"
+    sku = f"L-{item.id:04d}-S-{listing.id}"
     fake.offers["O9"] = {"sku": sku}
     async with client:
         await ebay_listing.publish_listing(listing, item, client, photo_root=photo_root)
@@ -562,6 +564,8 @@ async def test_ebay_sale_marks_item_sold_and_reports_open_kleinanzeigen_ad(db, f
     message = format_sync_message(result)
     assert "75192 Millennium Falcon für 620,00 €" in message
     assert "Kleinanzeigen-Anzeige von Hand löschen" in message
+    assert f"📦 L-{item.id:04d} · 75192 Millennium Falcon · B03/2" in message
+    assert item.pick_requested_at is not None and item.shipped_at is None
 
     # zweiter Lauf: nichts mehr zu tun
     async with EbayClient(CONFIG, transport=httpx.MockTransport(fake.handler)) as again:

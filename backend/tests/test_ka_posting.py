@@ -155,6 +155,7 @@ def _draft(db, *, photos=1, platform="KLEINANZEIGEN", condition="NEW_SEALED", se
         condition=condition,
         quantity=1,
         status=InventoryStatus.HOLDING.value,
+        location_box="B03",
     )
     db.add(item)
     db._session.flush()

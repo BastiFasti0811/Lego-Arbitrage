@@ -36,6 +36,7 @@ from app.services.listing_prepare import (
     ListingPrepareError,
     activate_draft,
     apply_text,
+    check_item_can_be_listed,
     draft_price,
     prepare_listing_draft,
     write_text,
@@ -195,11 +196,6 @@ async def _get_listing(item_id: int, listing_id: int, session: AsyncSession) -> 
     return listing
 
 
-def _reject_unconfirmed_draft(item: InventoryItem) -> None:
-    if item.status == InventoryStatus.DRAFT.value:
-        raise HTTPException(status_code=400, detail="Entwurf zuerst bestaetigen")
-
-
 # ── eBay Sell API (Nachtrag ADR 0002 vom 02.11.2026) ──────────────────
 
 PHOTO_STORAGE_ROOT = Path(settings.media_root) / "inventory_photos"
@@ -318,9 +314,10 @@ async def create_listing(item_id: int, data: ListingCreate, session: AsyncSessio
     liesse das ohnehin nicht zu. Titel/Body/platform_category bleiben dabei
     unangetastet. Bei ACTIVE/PAUSED bleibt es bei 400."""
     item = await _get_item(item_id, session)
-    if item.status == InventoryStatus.SOLD.value:
-        raise HTTPException(status_code=400, detail="Verkaufte Artikel lassen sich nicht neu einstellen")
-    _reject_unconfirmed_draft(item)
+    try:
+        check_item_can_be_listed(item)
+    except ListingPrepareError as exc:
+        raise HTTPException(status_code=400, detail=exc.detail) from exc
     platform = data.platform.strip().upper()
     min_price = data.min_price if data.min_price is not None else default_min_price(data.current_price)
     error = validate_activation(platform, data.current_price, min_price)

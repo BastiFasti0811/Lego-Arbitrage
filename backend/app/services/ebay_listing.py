@@ -42,6 +42,7 @@ from app.models.listing_posting_job import ListingPostingJob, PostingJobStatus
 from app.models.settings import AppSetting
 from app.services.ebay_api import EbayClient, EbayError, EbayInputError
 from app.services.listing_prepare import ListingPrepareError, activate_draft, check_item_can_be_listed
+from app.services.picking import pick_text, request_pick
 
 logger = structlog.get_logger()
 
@@ -62,10 +63,13 @@ _EBAY_CONDITION = {
 # ── reine Regeln ────────────────────────────────────────────────────
 
 
-def ebay_sku(item_id: int, listing_id: int, environment: str) -> str:
-    """Eindeutig je Listing und Umgebung; Sandbox und Produktion kollidieren nie."""
+def ebay_sku(item_sku: str, listing_id: int, environment: str) -> str:
+    """Interne SKU plus Umgebung und Listing, z. B. `L-0042-P-17`.
+
+    Eindeutig je Listing: eine Bestellung zum frueheren Angebot desselben Postens
+    darf nicht beim neuen landen. Sandbox und Produktion kollidieren nie."""
     env = "P" if environment == "production" else "S"
-    return f"LA-{env}-{item_id}-{listing_id}"
+    return f"{item_sku}-{env}-{listing_id}"
 
 
 def ebay_title(title: str) -> str:
@@ -213,7 +217,7 @@ async def publish_listing(
     check_publishable(listing, item)
     policies = await resolve_policies(client)
     if not listing.ebay_sku:
-        listing.ebay_sku = ebay_sku(item.id, listing.id, client.config.environment)
+        listing.ebay_sku = ebay_sku(item.sku, listing.id, client.config.environment)
     sku = listing.ebay_sku
 
     image_urls = await upload_photos(client, item, photo_root)
@@ -282,6 +286,7 @@ class SaleNotice:
     price: float
     open_elsewhere: list[tuple[str, str | None]]  # (Plattform, URL)
     posting_running: bool = False  # Kleinanzeigen-Agent stellt gerade ein
+    pick: str = ""  # Pickzeile: SKU, Set, Kiste/Fach
 
 
 @dataclass
@@ -342,6 +347,7 @@ def apply_ebay_sale(item: InventoryItem, listing: Listing, price: float, sold_on
     item.sell_date = sold_on
     item.sell_platform = "eBay"
     item.sell_signal_active = False
+    request_pick(item)
     listing.status = ListingStatus.SOLD.value
     if item.buy_price is not None:
         invested = item.buy_price + (item.buy_shipping or 0)
@@ -454,7 +460,8 @@ async def sync_sales(session: AsyncSession, client: EbayClient, now: datetime | 
         price, sold_on = revenue[sku], last_sale[sku]
         others = apply_ebay_sale(item, listing, price, sold_on)
         running = await _cancel_open_posting_jobs(session, [x.id for x in others], now)
-        result.sold.append(SaleNotice(_label(item), price, [(x.platform, x.url) for x in others], running))
+        open_elsewhere = [(x.platform, x.url) for x in others]
+        result.sold.append(SaleNotice(_label(item), price, open_elsewhere, running, pick_text(item)))
         logger.info("ebay.sold", item_id=item.id, listing_id=listing.id, price=price, open_elsewhere=len(others))
 
     if newly_reported:
@@ -483,6 +490,8 @@ def format_sync_message(result: SyncResult) -> str | None:
     for sale in result.sold:
         price = f"{sale.price:.2f}".replace(".", ",")
         lines.append(f"✅ Auf eBay verkauft: {sale.item_label} für {price} €")
+        if sale.pick:
+            lines.append(f"   📦 {sale.pick}")
         for platform, url in sale.open_elsewhere:
             target = url or "ohne Adresse"
             lines.append(f"   ↳ {platform.title()}-Anzeige von Hand löschen: {target}")

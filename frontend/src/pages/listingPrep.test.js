@@ -14,6 +14,7 @@ describe("Foto- und Bereit-Regeln", () => {
   it("bereit zum Einstellen heisst Entwurf mit Preis und Foto ohne laufende Anzeige", () => {
     expect(isReadyToPost(makeItem({ photos: [photo()], listings: [draft(120)] }))).toBe(true);
     expect(isReadyToPost(makeItem({ listings: [draft(120)] }))).toBe(false); // ohne Foto
+    expect(isReadyToPost(makeItem({ photos: [photo()], listings: [draft(120)], location_box: null }))).toBe(false);
     expect(isReadyToPost(makeItem({ photos: [photo()], listings: [draft(0)] }))).toBe(false); // ohne Preis
     expect(isReadyToPost(makeItem({ photos: [photo()] }))).toBe(false); // ohne Entwurf
     expect(isReadyToPost(makeItem({ photos: [photo()], listings: [draft(120), active("EBAY")] }))).toBe(false);

@@ -20,6 +20,7 @@ from app.api.routes import (
     google_photos,
     inventory,
     listings,
+    picks,
     posting_jobs,
     remote_scan,
     scout,
@@ -155,6 +156,7 @@ app.include_router(watchlist.router, prefix="/api/watchlist", tags=["Watchlist"]
 app.include_router(feedback.router, prefix="/api/feedback", tags=["Feedback"])
 app.include_router(inventory.router, prefix="/api/inventory", tags=["Inventory"])
 app.include_router(cockpit.router, prefix="/api/inventory", tags=["Inventory"])
+app.include_router(picks.router, prefix="/api/inventory", tags=["Inventory"])
 app.include_router(goals.router, prefix="/api/goals", tags=["Goals"])
 app.include_router(google_photos.router, prefix="/api/google-photos", tags=["Google Fotos"])
 app.include_router(listings.router, prefix="/api/inventory", tags=["Listings"])

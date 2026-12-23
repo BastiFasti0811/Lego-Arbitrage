@@ -94,9 +94,12 @@ def _item(
     item_type="GENERIC",
     set_number=None,
     quantity=1,
+    location_box="B01",
 ):
     return SimpleNamespace(
         id=1,
+        sku="L-0001",
+        location_box=location_box,
         listings=listings if listings is not None else [],
         status=status,
         item_type=item_type,

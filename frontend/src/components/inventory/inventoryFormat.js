@@ -25,17 +25,39 @@ export const emptyAddForm = () => ({
   condition: "NEW_SEALED",
   quantity: "1",
   notes: "",
-  storage_location: "",
+  location_box: "",
+  location_slot: "",
 });
 
-export function normalizeLocation(value) {
-  return (value || "").trim().toLocaleLowerCase("de-DE");
+// Spaltenlaengen im Backend (app/domain/stock_location.py).
+export const BOX_MAX = 20;
+export const SLOT_MAX = 50;
+
+const collapse = (value) => (value || "").trim().replace(/\s+/g, " ");
+
+// Wie normalize_box im Backend: "3", "b3" und "Kiste 3" sind dieselbe Kiste B03.
+export function normalizeBox(value) {
+  const text = collapse(value);
+  const match = /^(?:kiste|box|b)?[\s.-]*0*(\d{1,3})$/i.exec(text);
+  return match ? `B${match[1].padStart(2, "0")}` : text.toUpperCase();
+}
+
+// "B03/2" zum Vergleichen, "" ohne Kiste.
+export function locationKey(item) {
+  const box = normalizeBox(item.location_box);
+  return box && `${box}/${collapse(item.location_slot).toUpperCase()}`;
+}
+
+// "B03/2" oder "B03"; ohne Kiste der fruehere Freitext, sonst null.
+export function locationLabel(item) {
+  if (!item.location_box) return item.storage_location || null;
+  return item.location_slot ? `${item.location_box}/${item.location_slot}` : item.location_box;
 }
 
 // "10.01.2026, 19.99 €, Lagerort Kiste 3" -- eine Dublette im Hinweis.
 export function describeDuplicate(d) {
   const price = d.buy_price != null ? `${d.buy_price} €` : "ohne Kaufpreis";
-  const location = d.storage_location ? `, Lagerort ${d.storage_location}` : "";
+  const location = locationLabel(d) ? `, Lagerort ${locationLabel(d)}` : "";
   return `${new Date(d.buy_date).toLocaleDateString("de-DE")}, ${price}${location}`;
 }
 
