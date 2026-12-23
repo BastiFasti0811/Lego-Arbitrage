@@ -141,6 +141,103 @@ def test_mask_with_wrong_size_is_rejected(import_dir: Path):
     assert not (import_dir / "60452_vorn_frei.png").exists()
 
 
+def test_same_stem_different_suffix_gets_unique_names(tmp_path: Path):
+    # Ticket #55: a.jpg und a.png ergaben beide a_frei.png / a_weiss.jpg.
+    shutil.copy(REAL_PHOTO, tmp_path / "a.jpg")
+    Image.open(REAL_PHOTO).save(tmp_path / "a.png")
+    shutil.copy(REAL_PHOTO, tmp_path / "b.jpg")
+    originals = {p.name: _digest(p) for p in tmp_path.iterdir()}
+
+    result = freistellen.run(tmp_path, center_mask)
+
+    assert sorted(result.done) == ["a.jpg", "a.png", "b.jpg"]
+    produced = sorted(p.name for p in tmp_path.iterdir() if p.name not in originals)
+    assert produced == [
+        "a_jpg_frei.png",
+        "a_jpg_weiss.jpg",
+        "a_png_frei.png",
+        "a_png_weiss.jpg",
+        "b_frei.png",  # ohne Namensvetter bleibt der kurze Name
+        "b_weiss.jpg",
+    ]
+    assert not (tmp_path / "a_frei.png").exists()
+    assert {p.name: _digest(p) for p in tmp_path.iterdir() if p.name in originals} == originals
+
+    # Zweiter Lauf erkennt beide als fertig, statt eines zu wiederholen.
+    again = freistellen.run(tmp_path, center_mask)
+    assert again.done == [] and sorted(again.already) == ["a.jpg", "a.png", "b.jpg"]
+
+    # Manifest bekommt je Foto seine eigene weisse Fassung.
+    manifest = {"items": [{"key": "E01", "item_type": "LEGO", "photos": ["a.jpg", "a.png"]}]}
+    freistellen.add_to_manifest(manifest, tmp_path, all_items=False, skip=set())
+    assert manifest["items"][0]["photos"] == ["a_jpg_weiss.jpg", "a_png_weiss.jpg", "a.jpg", "a.png"]
+
+
+def test_remaining_output_clash_aborts_before_writing(tmp_path: Path):
+    # Pathologisch: a.jpg + a.png -> a_jpg_frei.png, und a_jpg.png -> ebenfalls a_jpg_frei.png.
+    for name in ("a.jpg", "a_jpg.png"):
+        shutil.copy(REAL_PHOTO, tmp_path / name)
+    Image.open(REAL_PHOTO).save(tmp_path / "a.png")
+    before = sorted(p.name for p in tmp_path.iterdir())
+
+    with pytest.raises(ValueError, match="Gleiche Ausgabenamen"):
+        freistellen.run(tmp_path, center_mask)
+    assert sorted(p.name for p in tmp_path.iterdir()) == before
+
+
+def test_every_local_model_has_a_ram_figure():
+    assert set(freistellen.MODEL_RAM_GIB) == freistellen.LOCAL_MODELS
+
+
+@pytest.mark.parametrize(
+    ("available_gib", "ok"),
+    [(4.0, False), (9.4, False), (9.5, True), (20.0, True)],
+)
+def test_memory_check_for_default_model(available_gib, ok):
+    problem = freistellen.memory_problem("birefnet-general", int(available_gib * 1024**3))
+    if ok:
+        assert problem is None
+    else:
+        assert "Zu wenig freier Arbeitsspeicher" in problem and "birefnet-general" in problem
+
+
+def test_memory_check_without_meminfo_does_not_block():
+    assert freistellen.memory_problem("birefnet-general", None) is None
+
+
+def test_available_memory_reads_meminfo():
+    available = freistellen.available_memory()
+    if Path("/proc/meminfo").exists():
+        assert available is not None and available > 0
+    else:
+        assert available is None
+
+
+def test_main_aborts_before_loading_model_when_ram_is_short(monkeypatch, tmp_path: Path, capsys):
+    shutil.copy(REAL_PHOTO, tmp_path / "a.jpg")
+    monkeypatch.setattr(freistellen, "available_memory", lambda: 2 * 1024**3)
+
+    def must_not_load(model):
+        raise AssertionError("Modell darf nicht geladen werden")
+
+    monkeypatch.setattr(freistellen, "rembg_remover", must_not_load)
+    monkeypatch.setattr("sys.argv", ["freistellen", str(tmp_path)])
+    with pytest.raises(SystemExit) as exit_info:
+        freistellen.main()
+    assert exit_info.value.code == 3
+    assert "Zu wenig freier Arbeitsspeicher" in capsys.readouterr().err
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a.jpg"]
+
+
+def test_main_ram_check_can_be_switched_off(monkeypatch, tmp_path: Path):
+    shutil.copy(REAL_PHOTO, tmp_path / "a.jpg")
+    monkeypatch.setattr(freistellen, "available_memory", lambda: 1024**3)
+    monkeypatch.setattr(freistellen, "rembg_remover", lambda model: center_mask)
+    monkeypatch.setattr("sys.argv", ["freistellen", str(tmp_path), "--ohne-ram-pruefung"])
+    freistellen.main()
+    assert (tmp_path / "a_weiss.jpg").exists()
+
+
 @pytest.mark.parametrize("model", ["withoutbg", "atlascloud", "bria-rmbg", "irgendwas"])
 def test_only_allowlisted_models(model):
     with pytest.raises(ValueError, match="nicht freigegeben"):
