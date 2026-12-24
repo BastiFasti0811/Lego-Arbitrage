@@ -46,6 +46,7 @@ dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
     "pytest-cov>=6.0.0",
+    "aiosqlite>=0.20.0",  # echte AsyncSession in Tests
     "ruff>=0.8.0",
     "mypy>=1.13.0",
     "httpx",  # for TestClient
