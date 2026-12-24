@@ -15,6 +15,7 @@ vi.mock("../api/client", () => ({
     salesCockpit: vi.fn(),
     listInventory: vi.fn(),
     prepareListing: vi.fn(),
+    sellInventory: vi.fn(),
     inventoryPhotoUrl: (itemId, photoId) => `/api/inventory/${itemId}/photos/${photoId}`,
   },
 }));
@@ -126,6 +127,27 @@ describe("Inventar-Seite", () => {
     await screen.findByText("Schaufelradbagger", { selector: "h3" });
     await userEvent.click(await screen.findByRole("button", { name: "Übergabepaket öffnen: LEGO 31109 Piratenschiff" }));
     expect(screen.getByRole("dialog", { name: "Listings" })).toHaveTextContent("Piratenschiff");
+  });
+
+  it.each([
+    [3, true],
+    [1, false],
+  ])("fragt beim Verkauf von %i Stueck nach dem Gesamterloes", async (quantity, hasHint) => {
+    api.listInventory.mockResolvedValue([makeItem({ id: 9, set_name: "Drache", quantity })]);
+    api.sellInventory.mockResolvedValue({});
+    renderPage();
+    await userEvent.click(await screen.findByRole("button", { name: /^Verkaufen/ }));
+    await userEvent.click(screen.getByText("Als verkauft markieren"));
+
+    const input = screen.getByLabelText(/^Gesamterlös/);
+    if (hasHint) expect(input).toHaveAccessibleDescription("Für alle 3 Stück zusammen, nicht pro Stück.");
+    else expect(input).not.toHaveAccessibleDescription();
+
+    await userEvent.type(input, "100");
+    await userEvent.click(screen.getByRole("button", { name: "Verkauft" }));
+    await waitFor(() =>
+      expect(api.sellInventory).toHaveBeenCalledWith(9, expect.objectContaining({ sell_price: 100 })),
+    );
   });
 
   it("'Naechste 3' aendert sich nach 'Inserat vorbereiten'", async () => {
