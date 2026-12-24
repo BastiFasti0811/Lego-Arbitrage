@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.api.routes import inventory
 from app.api.routes.inventory import (
     SellRequest,
     _recalculate_unrealized_metrics,
@@ -234,3 +235,43 @@ def test_template_for_generic_item_names_no_set_number():
     assert "None" not in text.title
     assert "None" not in text.body
     assert "Bohrmaschine" in text.body
+
+
+async def _sell(monkeypatch, *, sell_price, **overrides):
+    """Verkauf ohne passende Analyse; gibt Antwort und angelegtes DealFeedback zurueck."""
+
+    async def no_analysis(_item, _session):
+        return None
+
+    async def feedback_set(_item, _analysis, _session):
+        return SimpleNamespace(id=7)
+
+    monkeypatch.setattr(inventory, "_find_matching_analysis", no_analysis)
+    monkeypatch.setattr(inventory, "_ensure_feedback_set", feedback_set)
+    session = _MarkAsSoldSession(_item(status="HOLDING", **overrides))
+    result = await mark_as_sold(item_id=1, data=SellRequest(sell_price=sell_price), session=session)
+    [feedback] = session.added
+    return result, feedback
+
+
+async def test_mark_as_sold_subtracts_the_cost_of_every_piece(monkeypatch):
+    """sell_price ist der Gesamterloes, Kaufpreis und Versand gelten pro Stueck."""
+    result, feedback = await _sell(monkeypatch, sell_price=100.0, quantity=3, buy_price=20.0, buy_shipping=2.0)
+
+    # 100 Erloes - 3 * 22 Kaufkosten - 13,25 Provision - 2,25 Zahlungsgebuehr
+    assert result.sell_price == 100.0
+    assert result.realized_profit == 18.5
+    assert result.realized_roi_percent == 28.0
+    # Das DealFeedback kalibriert die Kaufempfehlung und muss dasselbe Ergebnis haben.
+    assert (feedback.purchase_price, feedback.purchase_shipping) == (60.0, 6.0)
+    assert feedback.actual_profit == pytest.approx(18.5)
+    assert feedback.actual_roi == pytest.approx(28.03, abs=0.01)
+
+
+@pytest.mark.parametrize("quantity", [1, None])
+async def test_mark_as_sold_single_piece_is_unchanged(monkeypatch, quantity):
+    result, feedback = await _sell(monkeypatch, sell_price=100.0, quantity=quantity, buy_price=20.0, buy_shipping=2.0)
+
+    assert result.realized_profit == 62.5
+    assert result.realized_roi_percent == 284.1
+    assert (feedback.purchase_price, feedback.purchase_shipping) == (20.0, 2.0)

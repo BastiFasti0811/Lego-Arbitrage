@@ -785,6 +785,20 @@ async def test_several_orders_complete_the_sale_with_total_revenue(db, fake, cli
     assert item.status == InventoryStatus.SOLD.value
     assert item.sell_price == 610.0
     assert result.sold[0].price == 610.0
+    # 610 Erloes - 2 * 500 Kaufkosten - 79,04 Provision - 11,94 Zahlungsgebuehr
+    assert item.realized_profit == -480.98
+    assert item.realized_roi_percent == -48.1
+
+
+async def test_sale_of_more_pieces_than_in_stock_counts_the_sold_ones(db, fake, client, photo_root):
+    """Nach dem Einstellen geteilt: eBay verkauft die alte Menge, der Posten hat weniger."""
+    listing, item = await _published(db, fake, photo_root, quantity=2)
+    item.quantity = 1
+    fake.orders = [_order(listing.ebay_sku, qty=2, price="1200.00")]
+    async with client:
+        await ebay_listing.sync_sales(db, client, NOW)
+    # 1200 Erloes - 2 * 500 Kaufkosten - 155,15 Provision - 23,15 Zahlungsgebuehr
+    assert item.realized_profit == 21.7
 
 
 async def test_incomplete_draft_is_400_not_502(monkeypatch, db, fake, photo_root):

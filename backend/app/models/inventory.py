@@ -81,6 +81,7 @@ class InventoryItem(Base):
 
     # Status & sale info
     status: Mapped[str] = mapped_column(String(20), default=InventoryStatus.HOLDING.value)
+    # Gesamterloes fuer alle Stuecke des Postens, anders als buy_price kein Stueckpreis.
     sell_price: Mapped[float | None] = mapped_column(Float)
     sell_date: Mapped[date | None] = mapped_column(Date)
     sell_platform: Mapped[str | None] = mapped_column(String(100))
