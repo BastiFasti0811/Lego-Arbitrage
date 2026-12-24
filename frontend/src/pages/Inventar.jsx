@@ -172,6 +172,8 @@ export default function Inventar() {
     });
     setEditModal((prev) => (prev && prev.id === itemId ? { ...prev, photos } : prev));
     queryClient.invalidateQueries({ queryKey: ["inventory"] });
+    // Der Server zieht den Bildhinweis in den Entwurfstexten nach.
+    queryClient.invalidateQueries({ queryKey: ["listings", itemId] });
   };
 
   const makePrimaryPhotoMutation = useMutation({
@@ -190,9 +192,10 @@ export default function Inventar() {
       }
       return updated;
     },
-    onSuccess: () => {
+    onSuccess: (_, { id }) => {
       closeEditModal();
       queryClient.invalidateQueries({ queryKey: ["inventory"] });
+      queryClient.invalidateQueries({ queryKey: ["listings", id] });
       queryClient.invalidateQueries({ queryKey: ["portfolio"] });
       queryClient.invalidateQueries({ queryKey: ["history"] });
     },

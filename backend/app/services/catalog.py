@@ -41,6 +41,7 @@ MAX_ATTEMPTS = 4
 MAX_BACKOFF_SECONDS = 15.0
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
 MAX_THEME_DEPTH = 5
+_RATE_LIMITED = "Rebrickable meldet zu viele Anfragen, bitte später erneut versuchen"
 
 _SET_NUMBER = re.compile(r"[A-Za-z0-9.]+(-\d+)?")
 _AVAILABLE_IN = re.compile(r"available in (\d+(?:\.\d+)?) second")
@@ -139,9 +140,12 @@ class Throttle:
         self._lock = asyncio.Lock()
 
     async def wait(self) -> None:
+        """Bis zur naechsten freien Anfrage warten, bei zu langer Pause sofort abbrechen."""
         async with self._lock:
             # Schleife: waehrend des Wartens kann `pause` den Zeitpunkt verschieben.
             while (delay := self._next_at - self._clock()) > 0:
+                if delay > MAX_BACKOFF_SECONDS:
+                    raise CatalogRateLimitedError(_RATE_LIMITED)
                 await self._sleep(delay)
             self._next_at = self._clock() + self._interval
 
@@ -215,9 +219,7 @@ class RebrickableCatalog:
             # Auch vor dem Aufgeben: die naechste Anfrage soll die Pause einhalten.
             self._throttle.pause(pause)
             logger.warning("catalog.throttled", path=path, attempt=attempt, pause=pause)
-            if pause > MAX_BACKOFF_SECONDS:
-                break
-        raise CatalogRateLimitedError("Rebrickable meldet zu viele Anfragen, bitte später erneut versuchen")
+        raise CatalogRateLimitedError(_RATE_LIMITED)
 
     @staticmethod
     def _parse(response: httpx.Response, path: str) -> dict:

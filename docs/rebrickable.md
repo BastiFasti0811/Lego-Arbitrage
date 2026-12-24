@@ -43,14 +43,14 @@ Ein Gewicht liefert Rebrickable nicht, `weight_kg` bleibt leer.
 
 Laut [API-Doku](https://rebrickable.com/api/v3/docs/), gelesen am 24.12.2026: „Accounts are allowed to send on average one request/sec, with some small allowance for burst traffic.“ Darüber kommt 429 mit „Expected available in N seconds“. Wer 429 ignoriert, riskiert eine IP-Sperre von ein bis zwei Tagen.
 
-Der Adapter sendet je Prozess höchstens eine Anfrage pro Sekunde. Nach 429 wartet er die genannte Zeit, ohne Angabe 2, 4, dann 8 Sekunden. Nach vier Versuchen oder bei mehr als 15 Sekunden Wartezeit bricht er mit einer Meldung ab. Ein Set braucht drei bis vier Anfragen, also etwa drei Sekunden. Für Massenabfragen verlangt Rebrickable die CSV-Downloads statt der API.
+Der Adapter sendet je Prozess höchstens eine Anfrage pro Sekunde. Nach 429 wartet er die genannte Zeit, ohne Angabe 2, 4, dann 8 Sekunden. Nach vier Versuchen oder bei mehr als 15 Sekunden Restwartezeit bricht er sofort mit einer Meldung ab, auch bei jedem weiteren Klick bis dahin. Ein Set braucht drei bis vier Anfragen, also etwa drei Sekunden. Für Massenabfragen verlangt Rebrickable die CSV-Downloads statt der API.
 
 ## Offizielles Bild in der Anzeige
 
 - Inventar → „Bearbeiten“ → „+ Offizielles Bild laden“. Nur auf Klick, nie automatisch.
 - Gespeichert als `kind=official` mit `source` und `source_url`, 1:1, 1600 px, JPEG, weißer Grund.
 - Reihenfolge: hinter allen eigenen Fotos. Ohne eigenes Foto geht es nicht raus, und der Posten gilt weiter als „ohne Foto“.
-- Kennzeichnung: Der Entwurf bekommt den Satz „Hinweis: Das letzte Bild ist ein offizielles Produktbild (Quelle: Rebrickable), kein Foto des angebotenen Artikels.“ Er verschwindet, wenn das Bild entfernt wird. Im Bild selbst steht nichts, weil eBay Text und Wasserzeichen auf Fotos verbietet.
+- Kennzeichnung: Der Entwurf bekommt den Satz „Hinweis: Das letzte Bild ist ein offizielles Produktbild (Quelle: Rebrickable), kein Foto des angebotenen Artikels.“ Er wird bei jedem Upload und Löschen von Fotos nachgezogen und steht nur da, wenn das Bild auch rausgeht. Hebt erst der Hinweis einen Kleinanzeigen-Text über 4000 Zeichen, wird der Text davor am Ende gekürzt („…“). Im Bild selbst steht nichts, weil eBay Text und Wasserzeichen auf Fotos verbietet.
 - eBay bekommt das Bild nur bei „Neu & Versiegelt“ und „Neu & Geöffnet“. Die [Bilderstandards](https://www.ebay.de/help/policies/listing-policies/grundsatz-zu-den-ebaybilderstandards?id=4370) (gelesen 24.12.2026) verbieten „Standardbilder bei Artikeln, die gebraucht, beschädigt oder defekt sind“.
 
 ## Bildrechte (ungeklärt)

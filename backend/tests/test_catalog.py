@@ -185,15 +185,31 @@ async def test_persistent_429_backs_off_and_gives_up(catalog, server):
     assert gaps == [2.0, 4.0, 8.0]
 
 
-async def test_a_long_pause_fails_at_once_but_still_holds_for_the_next_call(catalog, server, clock):
-    server.queued = [httpx.Response(429, json={"detail": "Expected available in 60 seconds."})]
+async def test_a_long_pause_fails_at_once_and_keeps_failing_until_it_is_nearly_over(catalog, server, clock):
+    server.queued = [httpx.Response(429, headers={"Retry-After": "3600"}, json={})]
+
+    for _ in range(3):  # auch weitere Klicks warten nicht und fragen nicht an
+        with pytest.raises(CatalogRateLimitedError, match="später erneut"):
+            await catalog.get_set("42055")
+    assert clock.slept == [] and len(server.requests) == 1
+
+    clock.now += 3590  # Rest 10 s: das laesst sich abwarten
+    assert (await catalog.get_set("42055")).name == "Bucket Wheel Excavator"
+    assert clock.slept[0] == 10
+    assert server.times[1] - server.times[0] == 3600
+
+
+async def test_a_long_pause_ends_a_wait_that_is_already_running(clock):
+    async def sleep(seconds):
+        await clock.sleep(seconds)
+        throttle.pause(3600)  # Antwort 429 einer parallelen Anfrage
+
+    throttle = Throttle(clock=lambda: clock.now, sleep=sleep)
+    await throttle.wait()
 
     with pytest.raises(CatalogRateLimitedError):
-        await catalog.get_set("42055")
-    assert clock.slept == []
-
-    await catalog.get_set("42055")
-    assert server.times[1] - server.times[0] >= 60
+        await throttle.wait()
+    assert clock.slept == [1.0]
 
 
 # ── Fehler ───────────────────────────────────────────────────────────

@@ -13,8 +13,9 @@ from PIL import Image
 from app.domain.photos import allows_official_image, official_photo, own_photos
 from app.imaging import square_on_white
 from app.models.inventory import InventoryItem
-from app.models.listing import Listing
+from app.models.listing import Listing, ListingPlatform
 from app.services.catalog import CatalogError, CatalogImage, CatalogNotFoundError, CatalogProvider
+from app.services.listing_rules import KA_BODY_MAX
 
 JPEG_QUALITY = 88
 
@@ -43,17 +44,37 @@ async def fetch_official_image(catalog: CatalogProvider, set_number: str) -> tup
     return await asyncio.to_thread(_to_listing_jpeg, content), image
 
 
+def split_image_note(body: str) -> tuple[str, str]:
+    """Anzeigentext ohne Hinweis und der Hinweis selbst (leer, wenn keiner drinsteht)."""
+    match = _NOTE.search(body)
+    return _NOTE.sub("", body), match.group().strip() if match else ""
+
+
+def _make_room(text: str, note: str) -> str:
+    """Text am Ende kuerzen, wenn erst der Hinweis ihn ueber die Kleinanzeigen-Grenze hebt.
+
+    Ein schon ohne Hinweis zu langer Text bleibt: den lehnt der Einstell-Auftrag mit Meldung ab."""
+    room = KA_BODY_MAX - len(note)
+    if len(text) <= room or len(text) > KA_BODY_MAX:
+        return text
+    return text[: room - 2].rsplit(None, 1)[0] + " …"
+
+
 def with_image_note(body: str | None, item: InventoryItem, platform: str) -> str | None:
     """Anzeigentext mit genau dem Hinweis, der zu den Bildern der Anzeige passt.
 
     Mehrfach anwendbar: ein vorhandener Hinweis wird ersetzt oder entfernt."""
     if not body:
         return body
-    text = _NOTE.sub("", body)
+    text, _ = split_image_note(body)
     photo = official_photo(item)
     if photo is None or not own_photos(item) or not allows_official_image(item.condition, platform):
         return text
-    return f"{text.rstrip()}\n\n{_NOTE_START} (Quelle: {photo.source}), kein Foto des angebotenen Artikels."
+    text = text.rstrip()
+    note = f"\n\n{_NOTE_START} (Quelle: {photo.source}), kein Foto des angebotenen Artikels."
+    if platform == ListingPlatform.KLEINANZEIGEN.value:
+        text = _make_room(text, note)
+    return text + note
 
 
 def sync_image_note(listing: Listing, item: InventoryItem) -> None:

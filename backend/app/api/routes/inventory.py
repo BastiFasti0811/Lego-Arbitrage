@@ -624,15 +624,15 @@ async def upload_inventory_photos(
             written_files.append(file_path)
 
             photo = InventoryPhoto(
-                item_id=item.id,
                 filename=stored_filename,
                 original_filename=_clean_original_filename(upload.filename),
                 content_type=content_type,
                 sort_order=own_count + offset,
             )
-            session.add(photo)
+            item.photos.append(photo)
             created_photos.append(photo)
 
+        _sync_draft_notes(item)  # erst mit eigenem Foto geht das offizielle Bild raus
         await session.commit()
     except Exception:
         await session.rollback()
@@ -676,6 +676,8 @@ async def add_official_image(item_id: int, session: AsyncSession = Depends(get_s
     except CatalogError as exc:
         raise HTTPException(status_code=_CATALOG_STATUS.get(type(exc), 502), detail=exc.detail) from exc
 
+    # Der Abruf dauert Sekunden: inzwischen gespeicherte Fotos und Texte mitnehmen.
+    item = await _get_item(item_id, session, fresh=True)
     photo_dir = _photo_dir(item_id)
     photo_dir.mkdir(parents=True, exist_ok=True)
     file_path = photo_dir / f"{uuid4().hex}.jpg"
@@ -736,8 +738,8 @@ async def delete_inventory_photo(
     await session.delete(photo)
     await session.flush()
     await _reindex_photos(item_id, session)
-    if is_official(photo):
-        _sync_draft_notes(await _get_item(item_id, session))
+    # Auch ohne eigenes Foto faellt das offizielle Bild aus der Anzeige.
+    _sync_draft_notes(await _get_item(item_id, session))
     await session.commit()
     file_path.unlink(missing_ok=True)
     _cleanup_photo_dir(item_id)
@@ -1272,9 +1274,10 @@ def _build_feedback_notes(
     return " | ".join(notes) if notes else None
 
 
-async def _get_item(item_id: int, session: AsyncSession) -> InventoryItem:
+async def _get_item(item_id: int, session: AsyncSession, *, fresh: bool = False) -> InventoryItem:
+    """`fresh` ueberschreibt schon geladene Werte samt Fotos und Listings."""
     result = await session.execute(
-        select(InventoryItem).where(InventoryItem.id == item_id)
+        select(InventoryItem).where(InventoryItem.id == item_id).execution_options(populate_existing=fresh)
     )
     item = result.scalar_one_or_none()
     if not item:

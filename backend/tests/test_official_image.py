@@ -24,6 +24,7 @@ from app.models.listing import Listing, ListingStatus
 from app.services import ebay_listing, ka_posting
 from app.services.catalog import CatalogImage, CatalogRateLimitedError, MockCatalog
 from app.services.ebay_api import EbayInputError
+from app.services.listing_rules import KA_BODY_MAX
 from app.services.official_image import with_image_note
 from app.services.sales_cockpit import has_photo
 
@@ -259,6 +260,63 @@ async def test_draft_text_names_the_official_image_and_forgets_it_after_removal(
 
     await client.delete(f"/inventory/{item_id}/photos/{official['id']}")
     assert (await _bodies(sessions, item_id))["KLEINANZEIGEN"] == "Toller Falke."
+
+
+async def test_the_note_follows_own_photos_added_and_removed_after_the_official_image(
+    sessions, storage, client, catalog
+):
+    item_id = await _item(sessions, storage, own=0)
+    await client.post(f"/inventory/{item_id}/photos/official")
+    # Ohne eigenes Foto geht das offizielle Bild nicht raus, also auch kein Hinweis.
+    assert (await _bodies(sessions, item_id))["KLEINANZEIGEN"] == "Toller Falke."
+
+    await client.post(f"/inventory/{item_id}/photos", json=_upload())
+    photos = (await client.post(f"/inventory/{item_id}/photos", json=_upload())).json()
+    assert await _bodies(sessions, item_id) == {
+        "KLEINANZEIGEN": f"Toller Falke.\n\n{NOTE}",
+        "EBAY": "Läuft schon.",
+    }
+
+    await client.delete(f"/inventory/{item_id}/photos/{photos[0]['id']}")
+    assert NOTE in (await _bodies(sessions, item_id))["KLEINANZEIGEN"]  # ein eigenes Foto ist noch da
+    await client.delete(f"/inventory/{item_id}/photos/{photos[1]['id']}")
+    assert (await _bodies(sessions, item_id))["KLEINANZEIGEN"] == "Toller Falke."
+
+
+async def test_a_photo_saved_while_the_official_image_loads_still_gets_the_note(
+    sessions, storage, client, catalog, monkeypatch
+):
+    item_id = await _item(sessions, storage, own=0)
+
+    async def download(image):
+        assert (await client.post(f"/inventory/{item_id}/photos", json=_upload())).status_code == 200
+        return _jpeg()
+
+    monkeypatch.setattr(catalog, "download_image", download)
+    response = await client.post(f"/inventory/{item_id}/photos/official")
+
+    assert [p["kind"] for p in response.json()] == ["own", "official"]
+    assert (await _bodies(sessions, item_id))["KLEINANZEIGEN"] == f"Toller Falke.\n\n{NOTE}"
+
+
+async def test_the_note_never_lifts_the_text_over_the_kleinanzeigen_limit(sessions, storage, client, catalog):
+    item_id = await _item(sessions, storage)
+    await client.post(f"/inventory/{item_id}/photos/official")
+    item = await _load(sessions, item_id)
+    room = KA_BODY_MAX - len(f"\n\n{NOTE}")
+
+    fits = with_image_note("x" * room, item, "KLEINANZEIGEN")
+    assert fits == "x" * room + f"\n\n{NOTE}" and len(fits) == KA_BODY_MAX
+
+    long_text = ("Zeile mit Text\n" * 300)[:3990]
+    cut = with_image_note(long_text, item, "KLEINANZEIGEN")
+    assert len(cut) <= KA_BODY_MAX and cut.endswith(f" …\n\n{NOTE}")
+    assert with_image_note(cut, item, "KLEINANZEIGEN") == cut  # kuerzt nicht bei jedem Lauf weiter
+
+    assert with_image_note(long_text, item, "EBAY").startswith(long_text.rstrip())
+    # Schon ohne Hinweis zu lang: nicht still kuerzen, der Einstell-Auftrag meldet es.
+    too_long = "x" * (KA_BODY_MAX + 1)
+    assert with_image_note(too_long, item, "KLEINANZEIGEN").startswith(too_long)
 
 
 @pytest.mark.parametrize(

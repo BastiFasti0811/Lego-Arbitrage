@@ -161,6 +161,14 @@ def test_entry_stays_under_telegram_limit_for_huge_body():
     assert text.endswith("…</pre>")
 
 
+def test_a_shortened_entry_keeps_the_note_about_the_official_image():
+    note = "Hinweis: Das letzte Bild ist ein offizielles Produktbild (Quelle: A & B), kein Foto des Artikels."
+    text = format_listing_pack_entry(1, 1, _entry(body="Maß & Zahl " * 350 + f"\n\n{note}"))
+
+    assert len(text) <= 4096
+    assert text.endswith(f" …\n\n{note.replace('&', '&amp;')}</pre>")
+
+
 def test_header_without_candidates_says_so():
     assert "Kein Posten bereit" in format_listing_pack_header(0, 12)
     assert "5 Inserate der Woche" in format_listing_pack_header(5, 19)

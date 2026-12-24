@@ -50,6 +50,7 @@ from app.models.listing_posting_job import (
 from app.models.settings import AppSetting
 from app.runtime_settings import as_bool
 from app.services.listing_prepare import ListingPrepareError, activate_draft, check_item_can_be_listed
+from app.services.listing_rules import KA_BODY_MAX
 from app.services.official_image import with_image_note
 
 logger = structlog.get_logger()
@@ -69,7 +70,6 @@ STALE_ERROR = "Ohne Rückmeldung abgebrochen — in „Meine Anzeigen“ prüfen
 
 # Grenzen des Kleinanzeigen-Formulars.
 KA_TITLE_MAX = 65
-KA_BODY_MAX = 4000
 # Die Browser-Steuerung laedt hoechstens zehn Dateien je Aufruf hoch.
 KA_MAX_PHOTOS = 10
 PHOTO_MAX_DIMENSION = 1600
