@@ -30,7 +30,7 @@ from app.domain.stock_location import (
     sku_for,
 )
 from app.engine.market_consensus import PriceBasis
-from app.engine.roi_calculator import calculate_ebay_fees
+from app.engine.roi_calculator import calculate_realized_sale
 from app.models import AnalysisHistoryEntry, DealFeedback, LegoSet, get_session
 from app.models.inventory import (
     LEGO_PRODUCT_GROUP,
@@ -180,7 +180,8 @@ class InventoryUpdate(BaseModel):
 
 
 class SellRequest(BaseModel):
-    sell_price: float
+    # Wie beim eBay-Abgleich: ein Betrag fuer den ganzen Posten, nicht pro Stueck.
+    sell_price: float = Field(description="Gesamterloes fuer alle Stuecke des Postens in Euro, nicht der Stueckpreis")
     sell_date: date | None = None
     sell_platform: str | None = Field(default=None, max_length=100)
 
@@ -919,25 +920,22 @@ async def mark_as_sold(
         )
 
     if item.buy_price is not None:
-        total_invested = item.buy_price + (item.buy_shipping or 0)
-        selling_costs = sum(calculate_ebay_fees(data.sell_price))
-        realized_profit = data.sell_price - total_invested - selling_costs
-        item.realized_profit = round(realized_profit, 2)
-        item.realized_roi_percent = (
-            round((realized_profit / total_invested) * 100, 1) if total_invested > 0 else 0
-        )
+        sale = calculate_realized_sale(data.sell_price, item.buy_price, item.buy_shipping, item.quantity)
+        item.realized_profit = sale.profit
+        item.realized_roi_percent = sale.roi_percent
 
         analysis_match = await _find_matching_analysis(item, session)
         feedback_set = await _ensure_feedback_set(item, analysis_match, session)
         if feedback_set:
             feedback = DealFeedback(
                 set_id=feedback_set.id,
-                purchase_price=item.buy_price,
-                purchase_shipping=item.buy_shipping or 0.0,
+                # Summen ueber alle Stuecke, passend zum Gesamterloes in sale_price.
+                purchase_price=sale.purchase_price,
+                purchase_shipping=sale.purchase_shipping,
                 purchase_date=item.buy_date,
                 purchase_platform=item.buy_platform or "UNKNOWN",
                 sale_price=item.sell_price,
-                sale_fees=round(selling_costs, 2),
+                sale_fees=sale.selling_costs,
                 sale_shipping=0.0,
                 sale_packaging=0.0,
                 sale_date=item.sell_date,

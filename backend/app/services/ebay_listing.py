@@ -35,7 +35,7 @@ from sqlalchemy.orm import selectinload
 
 from app.config import settings
 from app.domain.condition import normalize_condition
-from app.engine.roi_calculator import calculate_ebay_fees
+from app.engine.roi_calculator import calculate_realized_sale
 from app.models.inventory import InventoryItem, InventoryItemType, InventoryStatus
 from app.models.listing import OPEN_LISTING_STATUSES, Listing, ListingPlatform, ListingStatus
 from app.models.listing_posting_job import ListingPostingJob, PostingJobStatus
@@ -336,10 +336,13 @@ def _order_date(order: dict) -> date:
         return date.today()
 
 
-def apply_ebay_sale(item: InventoryItem, listing: Listing, price: float, sold_on: date) -> list[Listing]:
+def apply_ebay_sale(
+    item: InventoryItem, listing: Listing, price: float, sold_on: date, quantity: int
+) -> list[Listing]:
     """Posten und eBay-Listing als verkauft markieren, wie „Verkauft“ in der App.
 
-    `price` ist der Gesamterloes aller zugehoerigen Bestellungen. Anders als die
+    `price` ist der Gesamterloes aller zugehoerigen Bestellungen, `quantity` die
+    dabei verkaufte Stueckzahl (Kaufkosten gelten pro Stueck). Anders als die
     App-Route legt der Abgleich (noch) kein DealFeedback an. Gibt die offenen
     Listings auf anderen Kanaelen zurueck (Loesch-Checkliste)."""
     item.status = InventoryStatus.SOLD.value
@@ -350,10 +353,9 @@ def apply_ebay_sale(item: InventoryItem, listing: Listing, price: float, sold_on
     request_pick(item)
     listing.status = ListingStatus.SOLD.value
     if item.buy_price is not None:
-        invested = item.buy_price + (item.buy_shipping or 0)
-        profit = price - invested - sum(calculate_ebay_fees(price))
-        item.realized_profit = round(profit, 2)
-        item.realized_roi_percent = round(profit / invested * 100, 1) if invested > 0 else 0
+        sale = calculate_realized_sale(price, item.buy_price, item.buy_shipping, quantity)
+        item.realized_profit = sale.profit
+        item.realized_roi_percent = sale.roi_percent
     return [x for x in item.listings if x is not listing and x.status in OPEN_LISTING_STATUSES]
 
 
@@ -458,7 +460,7 @@ async def sync_sales(session: AsyncSession, client: EbayClient, now: datetime | 
                 newly_reported.append(key)
             continue
         price, sold_on = revenue[sku], last_sale[sku]
-        others = apply_ebay_sale(item, listing, price, sold_on)
+        others = apply_ebay_sale(item, listing, price, sold_on, qty)
         running = await _cancel_open_posting_jobs(session, [x.id for x in others], now)
         open_elsewhere = [(x.platform, x.url) for x in others]
         result.sold.append(SaleNotice(_label(item), price, open_elsewhere, running, pick_text(item)))

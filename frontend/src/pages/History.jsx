@@ -180,7 +180,9 @@ export default function History() {
               </div>
               <div className="text-right shrink-0">
                 <div className="text-text-muted text-xs">
-                  {item.total_invested != null ? formatMoney(item.total_invested) : "—"} {RIGHT_ARROW} {formatMoney(item.sell_price || 0)}
+                  {item.quantity > 1 && `${item.quantity} Stück: `}
+                  {/* total_invested gilt pro Stück, sell_price für den ganzen Posten. */}
+                  {item.total_invested != null ? formatMoney(item.total_invested * (item.quantity || 1)) : "—"} {RIGHT_ARROW} {formatMoney(item.sell_price || 0)}
                 </div>
                 <div className={`font-[family-name:var(--font-mono)] font-bold ${profitColor(item.realized_profit || 0)}`}>
                   {(item.realized_profit || 0) > 0 ? "+" : ""}
