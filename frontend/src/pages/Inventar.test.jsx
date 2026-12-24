@@ -9,6 +9,7 @@ import Inventar from "./Inventar";
 vi.mock("../api/client", () => ({
   api: {
     listPlatforms: vi.fn(),
+    splitInventory: vi.fn(),
     listProductGroups: vi.fn(),
     portfolioSummary: vi.fn(),
     goalProgress: vi.fn(),
@@ -16,7 +17,6 @@ vi.mock("../api/client", () => ({
     listInventory: vi.fn(),
     prepareListing: vi.fn(),
     sellInventory: vi.fn(),
-    splitInventory: vi.fn(),
     inventoryPhotoUrl: (itemId, photoId) => `/api/inventory/${itemId}/photos/${photoId}`,
   },
 }));
