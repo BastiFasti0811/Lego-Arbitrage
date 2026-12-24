@@ -337,10 +337,13 @@ def apply_ebay_sale(
     """Posten und eBay-Listing als verkauft markieren, wie „Verkauft“ in der App.
 
     `price` ist der Gesamterloes aller zugehoerigen Bestellungen, `quantity` die
-    dabei verkaufte Stueckzahl (Kaufkosten gelten pro Stueck). Anders als die
+    dabei verkaufte Stueckzahl (Kaufkosten gelten pro Stueck). Sie wird zur Menge
+    des Postens, damit die Historie dieselbe Stueckzahl zeigt, mit der der Gewinn
+    gerechnet ist. Anders als die
     App-Route legt der Abgleich (noch) kein DealFeedback an. Gibt die offenen
     Listings auf anderen Kanaelen zurueck (Loesch-Checkliste)."""
     item.status = InventoryStatus.SOLD.value
+    item.quantity = quantity
     item.sell_price = round(price, 2)
     item.sell_date = sold_on
     item.sell_platform = "eBay"
@@ -493,5 +496,5 @@ def format_sync_message(result: SyncResult) -> str | None:
     for text in result.double_sales:
         lines.append(f"🔴 Doppelt verkauft: {text} — Posten war schon anderswo verkauft, eBay-Käufer kontaktieren")
     for text in result.partial:
-        lines.append(f"🟡 Teilverkauf auf eBay: {text} — Posten in der App aufteilen")
+        lines.append(f"🟡 Teilverkauf auf eBay: {text} — in der App erst das eBay-Angebot beenden, dann aufteilen")
     return "\n".join(lines) if lines else None

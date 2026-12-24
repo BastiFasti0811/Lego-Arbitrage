@@ -271,6 +271,9 @@ export default function InventoryList({
               {revalueMutation.isError && revalueMutation.variables === item.id && (
                 <p className="text-no-go text-xs mt-2">{revalueMutation.error.message}</p>
               )}
+              {splitMutation.isError && splitMutation.variables === item.id && (
+                <p className="text-no-go text-xs mt-2">{splitMutation.error.message}</p>
+              )}
             </div>
           ))}
         </div>
