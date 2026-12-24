@@ -396,7 +396,9 @@ async def sync_sales(session: AsyncSession, client: EbayClient, now: datetime | 
             Listing.ebay_sku.is_not(None),
             Listing.status.in_((ListingStatus.ACTIVE.value, ListingStatus.PAUSED.value)),
         )
-        .options(selectinload(Listing.item))
+        # Kette ausschreiben: Trotz lazy="selectin" bleibt der Rueckweg item.listings
+        # sonst ungeladen, und der Zugriff darauf wirft MissingGreenlet (#70).
+        .options(selectinload(Listing.item).selectinload(InventoryItem.listings))
     )
     by_sku = {listing.ebay_sku: listing for listing in rows.scalars()}
     if not by_sku:
