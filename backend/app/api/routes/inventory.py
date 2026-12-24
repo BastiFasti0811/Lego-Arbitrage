@@ -926,6 +926,14 @@ async def mark_as_sold(
     return _to_response(item)
 
 
+def _has_live_ebay_offer(item: InventoryItem) -> bool:
+    """Laeuft ein ueber die App eingestelltes eBay-Angebot zu diesem Posten?"""
+    return any(
+        listing.ebay_offer_id and listing.status in (ListingStatus.ACTIVE.value, ListingStatus.PAUSED.value)
+        for listing in item.listings
+    )
+
+
 @router.post("/{item_id}/split", response_model=InventoryResponse)
 async def split_inventory_item(item_id: int, data: SplitRequest, session: AsyncSession = Depends(get_session)):
     """Teilt einen Posten (quantity 3 -> 2+1). Listings bleiben beim Original.
@@ -935,6 +943,9 @@ async def split_inventory_item(item_id: int, data: SplitRequest, session: AsyncS
     item = await _get_item(item_id, session)
     if item.status == InventoryStatus.SOLD.value:
         raise HTTPException(status_code=400, detail="Verkaufte Artikel lassen sich nicht teilen")
+    if _has_live_ebay_offer(item):
+        # eBay verkauft sonst weiter die alte Menge, und das abgeteilte Stueck bliebe im Bestand (#63).
+        raise HTTPException(status_code=409, detail="Läuft auf eBay — erst das eBay-Angebot beenden, dann teilen")
     quantity = item.quantity or 1
     if not 1 <= data.split_quantity < quantity:
         raise HTTPException(status_code=400, detail=f"split_quantity muss zwischen 1 und {quantity - 1} liegen")
@@ -993,10 +1004,7 @@ async def split_inventory_item(item_id: int, data: SplitRequest, session: AsyncS
 @router.delete("/{item_id}")
 async def delete_inventory_item(item_id: int, session: AsyncSession = Depends(get_session)):
     item = await _get_item(item_id, session)
-    if any(
-        listing.ebay_offer_id and listing.status in (ListingStatus.ACTIVE.value, ListingStatus.PAUSED.value)
-        for listing in item.listings
-    ):
+    if _has_live_ebay_offer(item):
         # Ohne Zeile koennte der Verkaufsabgleich einen Kauf nicht mehr zuordnen.
         raise HTTPException(status_code=409, detail="Läuft auf eBay — erst das eBay-Angebot beenden, dann löschen")
     await session.delete(item)

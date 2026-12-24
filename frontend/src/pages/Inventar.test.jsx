@@ -9,6 +9,7 @@ import Inventar from "./Inventar";
 vi.mock("../api/client", () => ({
   api: {
     listPlatforms: vi.fn(),
+    splitInventory: vi.fn(),
     listProductGroups: vi.fn(),
     portfolioSummary: vi.fn(),
     goalProgress: vi.fn(),
@@ -141,6 +142,17 @@ describe("Inventar-Seite", () => {
     await waitFor(() =>
       expect(api.sellInventory).toHaveBeenCalledWith(9, expect.objectContaining({ sell_price: 100 })),
     );
+  });
+
+  it("zeigt am Posten, warum er sich nicht teilen laesst", async () => {
+    const reason = "Läuft auf eBay — erst das eBay-Angebot beenden, dann teilen";
+    api.listInventory.mockResolvedValue([makeItem({ id: 9, set_name: "Drache", quantity: 2 })]);
+    api.splitInventory.mockRejectedValue(new Error(reason));
+    renderPage();
+    await userEvent.click(await screen.findByRole("button", { name: "Teilen" }));
+
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(api.splitInventory).toHaveBeenCalledWith(9, 1);
   });
 
   it("'Naechste 3' aendert sich nach 'Inserat vorbereiten'", async () => {
