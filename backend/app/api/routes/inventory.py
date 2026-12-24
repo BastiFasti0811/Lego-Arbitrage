@@ -920,7 +920,8 @@ async def mark_as_sold(
         item.realized_roi_percent = None
 
     await session.commit()
-    await session.refresh(item)
+    # Kein refresh(item): `remaining_open` haelt die Listings fest, ein Refresh liesse
+    # deren price_changes verfallen und _to_response liefe in MissingGreenlet (#66).
     logger.info("inventory.sold", set_number=item.set_number, profit=item.realized_profit)
     return _to_response(item)
 
