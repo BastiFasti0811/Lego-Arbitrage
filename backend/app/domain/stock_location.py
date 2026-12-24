@@ -23,6 +23,16 @@ def sku_for(item_id: int) -> str:
     return f"L-{item_id:04d}"
 
 
+def location_input(value: object) -> str | None:
+    """Rohwert aus JSON als Text: `3` gilt wie `"3"`. Alles andere ist ein ValueError, also 422 statt 500."""
+    if value is None or isinstance(value, str):
+        return value
+    # bool ist in Python auch ein int
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return str(value)
+    raise ValueError("Kiste und Fach müssen Text oder eine ganze Zahl ab 0 sein")
+
+
 def normalize_box(value: str | None) -> str | None:
     """`3`, `b3`, `Kiste 3` -> `B03`; andere Namen nur getrimmt und gross. Leer -> None."""
     text = " ".join((value or "").split())

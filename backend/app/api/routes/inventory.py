@@ -24,6 +24,7 @@ from app.domain.market_freshness import is_market_price_stale
 from app.domain.stock_location import (
     BOX_MAX_LENGTH,
     SLOT_MAX_LENGTH,
+    location_input,
     normalize_box,
     normalize_slot,
     parse_free_text,
@@ -85,8 +86,14 @@ def _blank_to_none(value):
 # Eingaben als 422 zurueckkommen. SQLite in den Tests prueft das nicht.
 StorageLocation = Annotated[Annotated[str, Field(max_length=200)] | None, BeforeValidator(_blank_to_none)]
 # Erst vereinheitlichen ("Kiste 3" -> "B03"), dann gegen die Laenge pruefen.
-LocationBox = Annotated[Annotated[str, Field(max_length=BOX_MAX_LENGTH)] | None, BeforeValidator(normalize_box)]
-LocationSlot = Annotated[Annotated[str, Field(max_length=SLOT_MAX_LENGTH)] | None, BeforeValidator(normalize_slot)]
+LocationBox = Annotated[
+    Annotated[str, Field(max_length=BOX_MAX_LENGTH)] | None,
+    BeforeValidator(lambda value: normalize_box(location_input(value))),
+]
+LocationSlot = Annotated[
+    Annotated[str, Field(max_length=SLOT_MAX_LENGTH)] | None,
+    BeforeValidator(lambda value: normalize_slot(location_input(value))),
+]
 
 
 class InventoryPhotoUpload(BaseModel):

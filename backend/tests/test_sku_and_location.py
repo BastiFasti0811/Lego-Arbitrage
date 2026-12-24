@@ -6,12 +6,14 @@ import logging
 from datetime import date
 from pathlib import Path
 
+import httpx
 import pytest
 import sqlalchemy as sa
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import Session
 
+from app.api.routes import inventory
 from app.api.routes.inventory import (
     InventoryAdd,
     InventoryUpdate,
@@ -34,7 +36,7 @@ from app.api.routes.listings import (
 )
 from app.api.routes.picks import list_picks, ship_item
 from app.domain.stock_location import location_label, normalize_box, parse_free_text, sku_for
-from app.models import Base
+from app.models import Base, get_session
 from app.models.inventory import InventoryItem
 from app.models.listing import Listing, ListingStatus
 from app.services.ebay_api import EbayInputError
@@ -121,6 +123,47 @@ def test_free_text_is_only_split_when_unambiguous(raw, expected):
 def test_sku_grows_past_four_digits():
     assert sku_for(42) == "L-0042"
     assert sku_for(12345) == "L-12345"
+
+
+# ── Zahlen und falsche Typen im JSON ────────────────────────────────
+
+
+@pytest.fixture
+async def client(db):
+    app = FastAPI()
+    app.include_router(inventory.router, prefix="/api/inventory")
+    app.dependency_overrides[get_session] = lambda: db
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+        yield http
+
+
+RADIO = {"item_type": "GENERIC", "set_name": "Radio", "buy_date": "2026-01-10"}
+WRONG_TYPES = [True, 2.5, -3, [3], {"nr": 3}]
+
+
+async def test_numbers_as_place_work_like_text(client):
+    created = await client.post("/api/inventory/", json={**RADIO, "location_box": 3, "location_slot": 2})
+    assert created.status_code == 200, created.text
+    assert (created.json()["location_box"], created.json()["location_slot"]) == ("B03", "2")
+
+    url = f"/api/inventory/{created.json()['id']}"
+    # 0 ist ein Fach, kein leerer Wert
+    changed = await client.patch(url, json={"location_box": 12, "location_slot": 0})
+    assert changed.status_code == 200, changed.text
+    assert (changed.json()["location_box"], changed.json()["location_slot"]) == ("B12", "0")
+
+    cleared = await client.patch(url, json={"location_box": None, "location_slot": None})
+    assert (cleared.json()["location_box"], cleared.json()["location_slot"]) == (None, None)
+
+
+@pytest.mark.parametrize("field", ["location_box", "location_slot"])
+@pytest.mark.parametrize("value", WRONG_TYPES, ids=repr)
+async def test_other_types_as_place_are_422(client, db, field, value):
+    assert (await client.post("/api/inventory/", json={**RADIO, field: value})).status_code == 422
+
+    item = await _add(db)
+    assert (await client.patch(f"/api/inventory/{item.id}", json={field: value})).status_code == 422
+    assert (_row(db, item.id).location_box, _row(db, item.id).location_slot) == ("B03", "2")
 
 
 # ── SKU ─────────────────────────────────────────────────────────────
