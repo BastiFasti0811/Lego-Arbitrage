@@ -23,6 +23,7 @@ ALLOWED_HOSTS_BY_PLATFORM: dict[str, set[str]] = {
     "KLEINANZEIGEN": {"kleinanzeigen.de"},
     "LEGO": {"lego.com"},
     "LEGO_COM": {"lego.com"},
+    "REBRICKABLE": {"rebrickable.com"},
 }
 
 SCRAPER_PLATFORM_BY_NAME = {

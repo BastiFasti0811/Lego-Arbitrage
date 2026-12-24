@@ -410,7 +410,10 @@ def format_listing_pack_entry(index: int, count: int, entry) -> str:
     facts = [f"{entry.price:.0f} €{price_suffix}"]
     if entry.storage_location:
         facts.append(f"📦 {html.escape(entry.storage_location)}")
-    facts.append(f"{len(entry.photo_paths)} Fotos" if entry.photo_paths else "⚠️ keine Fotos")
+    own_count = len(entry.photo_paths) - (1 if entry.has_official_image else 0)
+    facts.append(f"{own_count} Fotos" if own_count else "⚠️ keine Fotos")
+    if entry.has_official_image:
+        facts.append("letztes Bild: offizielles Produktbild")
     if entry.text_source == "VORLAGE":
         facts.append("Vorlagentext (KI war nicht erreichbar)")
     head = (

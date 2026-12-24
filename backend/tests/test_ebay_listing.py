@@ -373,6 +373,26 @@ async def test_ebay_error_messages_are_passed_on(fake, client):
 # ── Einstellen ───────────────────────────────────────────────────────
 
 
+@pytest.mark.parametrize(("condition", "images"), [("NEW_SEALED", 3), ("USED_COMPLETE", 2)])
+async def test_official_image_goes_out_last_and_labelled_but_never_for_used_items(
+    db, fake, client, photo_root, condition, images
+):
+    listing, item = _draft(db, photo_root, condition=condition)
+    Image.new("RGB", (40, 30), "white").save(photo_root / str(item.id) / "official.jpg")
+    item.photos.append(InventoryPhoto(filename="official.jpg", sort_order=0, kind="official", source="Rebrickable"))
+    db._session.flush()
+
+    async with client:
+        await ebay_listing.publish_listing(listing, item, client, photo_root=photo_root)
+
+    uploads = [r for r in fake.calls if r.url.path.endswith("create_image_from_file")]
+    assert len(uploads) == images
+    product = fake.inventory[listing.ebay_sku]["product"]
+    labelled = images == 3
+    assert ("offizielles Produktbild (Quelle: Rebrickable)" in product["description"]) is labelled
+    assert ("offizielles Produktbild" in fake.offers["O1"]["listingDescription"]) is labelled
+
+
 async def test_publish_runs_inventory_offer_publish_and_activates_listing(db, fake, client, photo_root):
     listing, item = _draft(db, photo_root)
     async with client:

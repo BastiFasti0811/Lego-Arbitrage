@@ -1,4 +1,5 @@
 import { api } from "../../api/client";
+import { isOfficialPhoto } from "../../pages/listingPrep";
 import { PHOTO_ICON } from "./inventoryFormat";
 
 export default function PhotoPicker({
@@ -13,6 +14,7 @@ export default function PhotoPicker({
   externalImageUrl = "",
   onExternalImageUrlChange,
   isUpdatingPrimary = false,
+  officialImageButton = null,
 }) {
   const visibleExistingPhotos = existingPhotos.filter((photo) => !removedPhotoIds.includes(photo.id));
   const hasAnyPhotos = visibleExistingPhotos.length > 0 || localPhotos.length > 0;
@@ -41,7 +43,11 @@ export default function PhotoPicker({
             <div key={photo.id} className="relative rounded-lg overflow-hidden border border-border bg-bg-primary">
               <img src={api.inventoryPhotoUrl(itemId, photo.id)} alt={photo.original_filename || "Inventar-Foto"} className="w-full aspect-square object-cover" />
               <div className="absolute left-1 bottom-1 right-1 flex items-center justify-between gap-1">
-                {index === 0 ? (
+                {isOfficialPhoto(photo) ? (
+                  <span title={`Quelle: ${photo.source}`} className="bg-black/70 text-white text-[11px] px-1.5 py-0.5 rounded">
+                    Offizielles Bild
+                  </span>
+                ) : index === 0 ? (
                   <span className="bg-lego-yellow text-black text-[11px] font-bold px-1.5 py-0.5 rounded">
                     Titelbild
                   </span>
@@ -78,6 +84,7 @@ export default function PhotoPicker({
           {PHOTO_ICON} Noch keine Fotos hinterlegt
         </div>
       )}
+      {officialImageButton}
       <div className="space-y-2">
         <label className="block text-text-muted text-xs">Externer Foto-Link</label>
         <input

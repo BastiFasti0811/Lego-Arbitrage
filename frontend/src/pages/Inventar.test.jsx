@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "../components/Toast";
-import { draft, makeItem, photo } from "../test/fixtures";
+import { draft, makeItem, officialPhoto, photo } from "../test/fixtures";
 import Inventar from "./Inventar";
 
 vi.mock("../api/client", () => ({
@@ -16,6 +16,8 @@ vi.mock("../api/client", () => ({
     listInventory: vi.fn(),
     prepareListing: vi.fn(),
     sellInventory: vi.fn(),
+    catalogStatus: vi.fn(),
+    addOfficialImage: vi.fn(),
     inventoryPhotoUrl: (itemId, photoId) => `/api/inventory/${itemId}/photos/${photoId}`,
   },
 }));
@@ -92,6 +94,37 @@ describe("Inventar-Seite", () => {
     await userEvent.selectOptions(screen.getByLabelText("Inserat"), "ready");
     expect(visibleNames()).toEqual(["Piratenschiff"]);
     expect(screen.getByText("1 von 4")).toBeInTheDocument();
+  });
+
+  it("laedt das offizielle Bild als gekennzeichnetes Zusatzbild ohne Titelbild-Knopf", async () => {
+    api.catalogStatus.mockResolvedValue({ configured: true });
+    api.addOfficialImage.mockResolvedValue([photo(1), officialPhoto(9)]);
+    api.listInventory.mockResolvedValue([bagger]);
+    renderPage();
+    await userEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+    await userEvent.click(await screen.findByRole("button", { name: "+ Offizielles Bild laden" }));
+
+    expect(await screen.findByText("Offizielles Bild")).toHaveAttribute("title", "Quelle: Rebrickable");
+    expect(api.addOfficialImage).toHaveBeenCalledWith(1);
+    expect(screen.queryByRole("button", { name: "Titelbild" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Offizielles Bild neu laden" })).toBeInTheDocument();
+  });
+
+  it("zeigt den Grund, wenn das offizielle Bild nicht kommt, und ohne Katalog keinen Knopf", async () => {
+    api.catalogStatus.mockResolvedValue({ configured: true });
+    api.addOfficialImage.mockRejectedValue(new Error("Rebrickable kennt dieses Set nicht"));
+    api.listInventory.mockResolvedValue([bagger]);
+    const { unmount } = renderPage();
+    await userEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+    await userEvent.click(await screen.findByRole("button", { name: "+ Offizielles Bild laden" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("kennt dieses Set nicht");
+    unmount();
+
+    api.catalogStatus.mockResolvedValue({ configured: false });
+    renderPage();
+    await userEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+    await waitFor(() => expect(api.catalogStatus).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("button", { name: /Offizielles Bild/ })).not.toBeInTheDocument();
   });
 
   it("setzt per Klick auf 'ohne Foto' im Kopf die Filter Lego + ohne Foto", async () => {

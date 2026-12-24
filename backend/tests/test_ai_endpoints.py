@@ -469,6 +469,13 @@ async def test_analyze_limits_to_four_photos(monkeypatch, tmp_path):
     assert len(prepared_paths) == 4
     assert prepared_paths == filenames[:4]
 
+    # Das offizielle Set-Bild zeigt nicht den Zustand des Postens (#53).
+    prepared_paths.clear()
+    for photo in item.photos[1:]:
+        photo.kind = "official"
+    await inventory.analyze_inventory_item(1, inventory.AnalyzeRequest(hints=None), session)
+    assert prepared_paths == filenames[:1]
+
 
 @pytest.mark.asyncio
 async def test_analyze_raises_503_when_provider_unavailable(monkeypatch, tmp_path):

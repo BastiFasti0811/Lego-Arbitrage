@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
+from app.domain.photos import is_official, own_photos, photos_for_listing
 from app.models.base import async_session
 from app.models.inventory import InventoryItem, InventoryItemType, InventoryStatus
 from app.models.listing import ListingPlatform, ListingStatus
@@ -45,6 +46,8 @@ class PackEntry:
     text_source: str
     storage_location: str | None = None
     photo_paths: list[Path] = field(default_factory=list)
+    # Das letzte Bild in photo_paths ist das offizielle Set-Bild, kein eigenes Foto.
+    has_official_image: bool = False
 
 
 def is_unlisted(item: InventoryItem) -> bool:
@@ -63,13 +66,17 @@ def pick_pack_candidates(items, limit: int = PACK_SIZE) -> list[InventoryItem]:
         and is_unlisted(item)
         and draft_price(item, None, None) is not None
     ]
-    eligible.sort(key=lambda item: (0 if item.photos else 1, -(draft_price(item, None, None) or 0), item.id))
+    eligible.sort(key=lambda item: (0 if own_photos(item) else 1, -(draft_price(item, None, None) or 0), item.id))
     return eligible[:limit]
 
 
-def _photo_paths(item: InventoryItem) -> list[Path]:
-    paths = [PHOTO_STORAGE_ROOT / str(item.id) / photo.filename for photo in item.photos]
-    return [path for path in paths if path.exists()]
+def _pack_photos(item: InventoryItem) -> tuple[list[Path], bool]:
+    """Vorhandene Bilddateien und ob das letzte das offizielle Set-Bild ist."""
+    folder = PHOTO_STORAGE_ROOT / str(item.id)
+    photos = [p for p in photos_for_listing(item, PACK_PLATFORM) if (folder / p.filename).exists()]
+    if all(is_official(p) for p in photos):
+        return [], False
+    return [folder / p.filename for p in photos], is_official(photos[-1])
 
 
 @celery_app.task(name="app.tasks.listing_pack.send_listing_pack_task")
@@ -108,6 +115,7 @@ async def _pack_async() -> dict:
                 logger.info("listing_pack.race", item_id=item.id)
                 break
             listing = prepared.listing
+            photo_paths, has_official_image = _pack_photos(item)
             entries.append(
                 PackEntry(
                     item_id=item.id,
@@ -118,7 +126,8 @@ async def _pack_async() -> dict:
                     price_type=listing.price_type,
                     text_source=prepared.text_source.value,
                     storage_location=item.storage_location,
-                    photo_paths=_photo_paths(item),
+                    photo_paths=photo_paths,
+                    has_official_image=has_official_image,
                 )
             )
 

@@ -98,6 +98,7 @@ def _item(
     return SimpleNamespace(
         id=1,
         listings=listings if listings is not None else [],
+        photos=[],
         status=status,
         item_type=item_type,
         set_number=set_number,

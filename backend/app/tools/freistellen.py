@@ -4,7 +4,7 @@ Entfernt bei den Fotos eines Import-Verzeichnisses (manifest.json + Fotos, siehe
 Skill lego-eingang) den Hintergrund und legt je Foto zwei Kopien daneben:
 
 - `<name>_frei.png`: freigestellt, Hintergrund transparent
-- `<name>_weiss.jpg`: freigestellt auf weissem Grund, fuer die Inserate
+- `<name>_weiss.jpg`: freigestellt auf weissem Grund, 1:1 mit 1600 px, fuer die Inserate
 
 Die Originale bleiben unveraendert. Es wird nur der Hintergrund ersetzt, nichts
 retuschiert: Kartonschaeden bleiben sichtbar (keine Maskennachbearbeitung, kein
@@ -58,6 +58,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from PIL import Image, ImageOps
+
+from app.imaging import square_on_white
 
 MODEL = "birefnet-general"
 # Positivliste: lokal rechnende Modelle mit freier Lizenz. Nicht dabei: Web-Backends
@@ -195,12 +197,6 @@ def rembg_remover(model: str = MODEL) -> Remover:
     return _remove
 
 
-def on_white(cutout: Image.Image) -> Image.Image:
-    white = Image.new("RGB", cutout.size, (255, 255, 255))
-    white.paste(cutout, mask=cutout.getchannel("A"))
-    return white
-
-
 def foreground_share(cutout: Image.Image) -> float:
     histogram = cutout.getchannel("A").histogram()
     return sum(histogram[128:]) / (cutout.width * cutout.height)
@@ -223,7 +219,7 @@ def cut_out(photo: Path, remover: Remover, *, overwrite: bool = False) -> float 
     # die der naechste Lauf fuer fertig haelt.
     for target, img, fmt, kwargs in (
         (cut_path, cutout, "PNG", {}),
-        (white_path, on_white(cutout), "JPEG", {"quality": JPEG_QUALITY}),
+        (white_path, square_on_white(cutout), "JPEG", {"quality": JPEG_QUALITY}),
     ):
         tmp = target.with_name(f".{target.name}.tmp")
         img.save(tmp, fmt, **kwargs)

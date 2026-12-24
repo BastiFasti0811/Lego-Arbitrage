@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.domain.condition import normalize_condition
+from app.domain.photos import is_official, own_photos, photos_for_listing
 from app.models.inventory import InventoryItem, InventoryItemType
 from app.models.listing import Listing, ListingPlatform, ListingStatus, PriceType
 from app.models.listing_posting_job import (
@@ -49,6 +50,7 @@ from app.models.listing_posting_job import (
 from app.models.settings import AppSetting
 from app.runtime_settings import as_bool
 from app.services.listing_prepare import ListingPrepareError, activate_draft, check_item_can_be_listed
+from app.services.official_image import with_image_note
 
 logger = structlog.get_logger()
 
@@ -143,7 +145,7 @@ def check_listing_postable(listing: Listing, item: InventoryItem) -> None:
         raise PostingError("Der Entwurf hat keinen Preis")
     if len(listing.body) > KA_BODY_MAX:
         raise PostingError(f"Der Text ist länger als {KA_BODY_MAX} Zeichen")
-    if not item.photos:
+    if not own_photos(item):
         raise PostingError("Ohne Foto wird nicht eingestellt")
     if ka_condition(item.condition) is None:
         raise PostingError("Zustand fehlt — bitte am Posten eintragen")
@@ -449,10 +451,6 @@ async def claim_next(session: AsyncSession, now: datetime) -> ClaimResult:
 # ── Daten fuer den Agenten ──────────────────────────────────────────
 
 
-def ordered_photos(item: InventoryItem) -> list:
-    return sorted(item.photos, key=lambda p: (p.sort_order or 0, p.id or 0))
-
-
 def _flatten(img: Image.Image) -> Image.Image:
     """JPEG kennt keine Transparenz: transparente Flaechen weiss statt schwarz."""
     if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
@@ -463,7 +461,13 @@ def _flatten(img: Image.Image) -> Image.Image:
     return img.convert("RGB")
 
 
-def export_photos(item: InventoryItem, storage_root: Path, target_dir: Path) -> list[Path]:
+def export_photos(
+    item: InventoryItem,
+    storage_root: Path,
+    target_dir: Path,
+    *,
+    platform: str = ListingPlatform.KLEINANZEIGEN.value,
+) -> list[Path]:
     """Fotos in Anzeigen-Reihenfolge als 01.jpg, 02.jpg ... ablegen.
 
     Verkleinert und ohne Metadaten: in Handyfotos steckt der Aufnahmeort, und
@@ -472,9 +476,11 @@ def export_photos(item: InventoryItem, storage_root: Path, target_dir: Path) -> 
         shutil.rmtree(target_dir)
     target_dir.mkdir(parents=True)
     written: list[Path] = []
-    for photo in ordered_photos(item):
+    for photo in photos_for_listing(item, platform):
         if len(written) >= KA_MAX_PHOTOS:
             break
+        if is_official(photo) and not written:
+            break  # Dateien der eigenen Fotos fehlen: nicht nur das offizielle Bild zeigen
         source = storage_root / str(item.id) / photo.filename
         if not source.exists():
             logger.warning("ka_posting.photo_missing", item_id=item.id, photo=photo.filename)
@@ -499,7 +505,7 @@ def build_payload(job: ListingPostingJob, item: InventoryItem, photo_paths: list
         "listing_id": listing.id,
         "item_id": item.id,
         "title": ka_title(listing.title or ""),
-        "body": listing.body,
+        "body": with_image_note(listing.body, item, listing.platform),
         "price": ka_price(listing.current_price),
         "price_type": ka_price_type(listing.price_type),
         "condition": ka_condition(item.condition),

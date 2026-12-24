@@ -5,7 +5,7 @@ import MarketAge from "../MarketAge";
 import PriceBasis from "../PriceBasis";
 import { useToast } from "../toastContext";
 import { referenceLinks } from "../../pages/inventoryLinks";
-import { openListing, prepareListingWithToast, RUNNING_STATUSES } from "../../pages/listingPrep";
+import { isOfficialPhoto, openListing, ownPhotos, prepareListingWithToast, RUNNING_STATUSES } from "../../pages/listingPrep";
 import {
   BOX_ICON,
   formatMoney,
@@ -107,8 +107,13 @@ function InventoryPhotoStrip({ item }) {
       {uploadedPhotos.slice(0, MAX_PREVIEW_PHOTOS).map((photo) => {
         const photoUrl = api.inventoryPhotoUrl(item.id, photo.id);
         return (
-          <a key={photo.id} href={photoUrl} target="_blank" rel="noreferrer" className="block rounded-lg overflow-hidden border border-border bg-bg-primary hover:border-lego-yellow transition-colors">
+          <a key={photo.id} href={photoUrl} target="_blank" rel="noreferrer" className="relative block rounded-lg overflow-hidden border border-border bg-bg-primary hover:border-lego-yellow transition-colors">
             <img src={photoUrl} alt={photo.original_filename || item.set_name} className="w-16 h-16 object-cover" />
+            {isOfficialPhoto(photo) && (
+              <span title={`Quelle: ${photo.source}`} className="absolute inset-x-0 bottom-0 bg-black/70 text-white text-[11px] text-center">
+                offiziell
+              </span>
+            )}
           </a>
         );
       })}
@@ -185,7 +190,7 @@ export default function InventoryList({
                   <div className="flex items-center gap-2 mb-1">
                     <span className="text-lego-yellow font-[family-name:var(--font-mono)] text-sm font-semibold">{item.set_number ?? item.product_group}</span>
                     {item.quantity > 1 && <span className="bg-lego-blue/20 text-lego-blue text-xs px-1.5 py-0.5 rounded font-[family-name:var(--font-mono)] font-bold">x{item.quantity}</span>}
-                    {item.photos?.length > 0 && <span className="bg-lego-blue/10 text-lego-blue text-xs px-2 py-0.5 rounded-full">{PHOTO_ICON} {item.photos.length}</span>}
+                    {ownPhotos(item).length > 0 && <span className="bg-lego-blue/10 text-lego-blue text-xs px-2 py-0.5 rounded-full">{PHOTO_ICON} {ownPhotos(item).length}</span>}
                     {item.sell_signal_active && <span className="bg-sell-signal/20 text-sell-signal text-xs px-2 py-0.5 rounded-full animate-pulse font-medium">SELL</span>}
                   </div>
                   <h3 className="text-text-primary text-sm font-medium truncate">{item.set_name}</h3>

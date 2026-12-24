@@ -35,6 +35,7 @@ from sqlalchemy.orm import selectinload
 
 from app.config import settings
 from app.domain.condition import normalize_condition
+from app.domain.photos import own_photos
 from app.engine.roi_calculator import calculate_realized_sale
 from app.models.inventory import InventoryItem, InventoryItemType, InventoryStatus
 from app.models.listing import OPEN_LISTING_STATUSES, Listing, ListingPlatform, ListingStatus
@@ -42,6 +43,7 @@ from app.models.listing_posting_job import ListingPostingJob, PostingJobStatus
 from app.models.settings import AppSetting
 from app.services.ebay_api import EbayClient, EbayError, EbayInputError
 from app.services.listing_prepare import ListingPrepareError, activate_draft, check_item_can_be_listed
+from app.services.official_image import sync_image_note
 
 logger = structlog.get_logger()
 
@@ -107,7 +109,7 @@ def check_publishable(listing: Listing, item: InventoryItem) -> None:
         raise EbayInputError("Der Entwurf braucht Titel und Text")
     if not listing.current_price or listing.current_price <= 0:
         raise EbayInputError("Der Entwurf braucht einen Preis")
-    if not item.photos:
+    if not own_photos(item):
         raise EbayInputError("eBay verlangt mindestens ein Foto")
     ebay_condition(item.condition)
 
@@ -196,7 +198,8 @@ async def upload_photos(client: EbayClient, item: InventoryItem, photo_root: Pat
     from app.services.ka_posting import export_photos
 
     with tempfile.TemporaryDirectory(prefix="ebay-photos-") as tmp:
-        paths = export_photos(item, photo_root, Path(tmp) / "photos")[:EBAY_MAX_PHOTOS]
+        target = Path(tmp) / "photos"
+        paths = export_photos(item, photo_root, target, platform=ListingPlatform.EBAY.value)[:EBAY_MAX_PHOTOS]
         if not paths:
             raise EbayError("Keine Fotodatei gefunden — Fotos am Posten prüfen")
         return [await client.upload_image(path.read_bytes(), path.name) for path in paths]
@@ -211,6 +214,8 @@ async def publish_listing(
     Schritt, speichert die Route sie trotzdem, und der naechste Versuch nimmt
     dasselbe Angebot statt ein zweites anzulegen."""
     check_publishable(listing, item)
+    # Der Zustand kann sich seit dem Entwurf geaendert haben, und mit ihm die Bildauswahl.
+    sync_image_note(listing, item)
     policies = await resolve_policies(client)
     if not listing.ebay_sku:
         listing.ebay_sku = ebay_sku(item.id, listing.id, client.config.environment)

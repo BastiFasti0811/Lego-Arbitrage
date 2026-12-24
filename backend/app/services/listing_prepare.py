@@ -31,6 +31,7 @@ from app.services.listing_rules import (
     default_price_type,
     validate_activation,
 )
+from app.services.official_image import sync_image_note
 
 logger = structlog.get_logger()
 
@@ -239,6 +240,7 @@ async def prepare_listing_draft(
     # Der Preis steht im Text. Kommt ein anderer Preis, waere der alte Text falsch.
     price_unchanged = existing_price is None or existing_price == resolved_price
     if listing.title and listing.body and price_unchanged:
+        sync_image_note(listing, item)
         return PreparedDraft(
             listing=listing, created=created, text_source=TextSource.EXISTING, warning=stale_warning
         )
@@ -253,6 +255,7 @@ async def prepare_listing_draft(
         source = TextSource.TEMPLATE
         warning = f"KI-Text nicht verfügbar ({exc.detail}) — Vorlagentext verwendet"
     apply_text(listing, text)
+    sync_image_note(listing, item)
     warning = " · ".join(w for w in (stale_warning, warning) if w) or None
     return PreparedDraft(listing=listing, created=created, text_source=source, warning=warning)
 

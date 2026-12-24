@@ -242,6 +242,26 @@ def test_photo_paths_skip_missing_files(monkeypatch, tmp_path):
     monkeypatch.setattr(listing_pack, "PHOTO_STORAGE_ROOT", tmp_path)
     (tmp_path / "1").mkdir()
     (tmp_path / "1" / "da.jpg").write_bytes(b"x")
-    item = _item(photos=[SimpleNamespace(filename="da.jpg"), SimpleNamespace(filename="weg.jpg")])
+    own = [SimpleNamespace(id=n, filename=name, sort_order=n) for n, name in enumerate(("da.jpg", "weg.jpg"))]
 
-    assert listing_pack._photo_paths(item) == [tmp_path / "1" / "da.jpg"]
+    assert listing_pack._pack_photos(_item(photos=own)) == ([tmp_path / "1" / "da.jpg"], False)
+
+
+def test_official_image_comes_last_and_never_alone(monkeypatch, tmp_path):
+    monkeypatch.setattr(listing_pack, "PHOTO_STORAGE_ROOT", tmp_path)
+    (tmp_path / "1").mkdir()
+    for name in ("da.jpg", "offiziell.jpg"):
+        (tmp_path / "1" / name).write_bytes(b"x")
+    official = SimpleNamespace(id=1, filename="offiziell.jpg", sort_order=0, kind="official")
+    own = SimpleNamespace(id=2, filename="da.jpg", sort_order=1, kind="own")
+    missing = SimpleNamespace(id=3, filename="weg.jpg", sort_order=1, kind="own")
+
+    paths, has_official = listing_pack._pack_photos(_item(photos=[official, own]))
+    assert [p.name for p in paths] == ["da.jpg", "offiziell.jpg"]
+    assert has_official is True
+    # Ohne vorhandenes eigenes Foto geht auch das offizielle nicht raus.
+    assert listing_pack._pack_photos(_item(photos=[official])) == ([], False)
+    assert listing_pack._pack_photos(_item(photos=[official, missing])) == ([], False)
+
+    text = telegram_bot.format_listing_pack_entry(1, 1, _entry(photo_paths=paths, has_official_image=True))
+    assert "1 Fotos · letztes Bild: offizielles Produktbild" in text
