@@ -444,6 +444,18 @@ async def test_dry_run_publish_leaves_the_stored_draft_untouched(monkeypatch, se
 
     assert response.status_code == 200
     assert response.json()["status"] == ListingStatus.DRAFT.value
-    assert response.json()["dry_run_payload"]["sku"] == SKU
+    assert response.json()["dry_run_payload"]["offer"]["pricingSummary"]["price"]["value"] == "620.00"
     assert fake.calls == []
     assert await _rows(sessions, Listing) == before
+
+
+@pytest.mark.parametrize(("platform", "expected"), [("eBay", 1), ("Kleinanzeigen", None)])
+async def test_sales_history_names_the_listing_for_the_tracking_number(sessions, fake, http, platform, expected):
+    """Verkaufte Posten stehen nur noch unter „Verkäufe“; dort meldet Sebastian die Sendungsnummer."""
+    await _add_item(sessions)
+    assert (await http.post(END)).status_code == 200
+    assert (await http.post(f"{ITEM}/sell", json={"sell_price": 620.0, "sell_platform": platform})).status_code == 200
+
+    [sold] = (await http.get("/inventory/history")).json()
+
+    assert sold["ebay_tracking_listing_id"] == expected

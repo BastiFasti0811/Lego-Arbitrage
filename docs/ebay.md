@@ -12,7 +12,7 @@ Entscheidung und Grenzen: [ADR 0002, Nachtrag 2026-11-02](adr/0002-kein-automati
 | Veröffentlichen | `publishOffer` → Listing ACTIVE, URL, Schmerzgrenze 70 % | beim Einstellen |
 | Preis ändern | `bulkUpdatePriceQuantity`, höchstens 250 je Angebot in 24 Stunden | Preis im aktiven Listing ändern oder Preisvorschlag übernehmen |
 | Beenden | `withdrawOffer`, dann `getOrders` für dieses Angebot → Listing ENDED, bei gefundenem Verkauf SOLD | Knopf „Beenden“ |
-| Sendungsnummer melden | `getOrders` bzw. `getOrder`, `getShippingFulfillments`, dann `createShippingFulfillment` | „Sendungsnummer an eBay melden“ am verkauften eBay-Listing |
+| Sendungsnummer melden | `getOrders` bzw. `getOrder`, `getShippingFulfillments`, dann `createShippingFulfillment` | „Sendungsnummer an eBay melden“ unter „Verkäufe“ |
 | Verkaufsabgleich | Fulfillment `getOrders` (nur lesend) | Celery alle 30 min (:07/:37) |
 
 ### Schreib-Schalter und Bestätigung
@@ -43,7 +43,7 @@ eBay erlaubt 250 Änderungen je Angebot und Kalendertag ([Inventory API](https:/
 
 ### Sendungsnummer
 
-In der App: Inventar → „Listings“ am verkauften Posten → „Sendungsnummer an eBay melden“. Die App sucht die Bestellung über die SKU. Gibt es mehrere, nennt sie die Bestellnummern, und du trägst die richtige ein. Leerzeichen und Bindestriche fallen weg, weil eBay nur Buchstaben und Ziffern annimmt.
+In der App: „Verkäufe“ → am Posten „Sendungsnummer an eBay melden“ (nur bei Posten, die über die eBay-API verkauft sind). Bei einem Teilverkauf steht dasselbe Formular im Inventar unter „Listings“. Die App sucht die Bestellung über die SKU. Gibt es mehrere, nennt sie die Bestellnummern, und du trägst die richtige ein. Leerzeichen und Bindestriche fallen weg, weil eBay nur Buchstaben und Ziffern annimmt.
 
 Steht an der Bestellung schon eine andere Nummer, ändert die App sie nicht; das geht in eBay. Gespeichert wird die Nummer in der App nicht.
 

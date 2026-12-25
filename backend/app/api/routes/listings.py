@@ -30,7 +30,6 @@ from app.services.ebay_api import (
     EbayDryRunError,
     EbayError,
     EbayInputError,
-    EbayLimitError,
     EbayNotConfiguredError,
     is_configured,
 )
@@ -233,7 +232,7 @@ def _ebay_http_error(exc: EbayError) -> HTTPException:
         return HTTPException(status_code=400, detail=exc.detail)
     if isinstance(exc, EbayNotConfiguredError | EbayDryRunError | EbayConfirmationError):
         return HTTPException(status_code=409, detail=exc.detail)
-    if isinstance(exc, EbayLimitError):
+    if isinstance(exc, ebay_listing.EbayLimitError):
         return HTTPException(status_code=429, detail=exc.detail)
     return HTTPException(status_code=502, detail=exc.detail)
 

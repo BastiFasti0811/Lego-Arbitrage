@@ -12,7 +12,7 @@ const DONE = {
 };
 
 // Meldet die Sendungsnummer zur eBay-Bestellung (#49). Die App speichert sie nicht.
-export default function EbayTracking({ itemId, listing }) {
+export default function EbayTracking({ itemId, listingId }) {
   const toast = useToast();
   const [number, setNumber] = useState("");
   const [carrier, setCarrier] = useState("DHL");
@@ -21,7 +21,7 @@ export default function EbayTracking({ itemId, listing }) {
     mutationFn: () =>
       api.sendEbayTracking(
         itemId,
-        listing.id,
+        listingId,
         { tracking_number: number.trim(), carrier, order_id: orderId.trim() || null },
         true,
       ),

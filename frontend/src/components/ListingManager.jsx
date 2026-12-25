@@ -477,7 +477,7 @@ function OpenListing({ itemId, listing, onDone }) {
         </div>
       )}
       {error && <p className="text-xs text-no-go">{error}</p>}
-      {listing.via_ebay_api && <EbayTracking itemId={itemId} listing={listing} />}
+      {listing.via_ebay_api && <EbayTracking itemId={itemId} listingId={listing.id} />}
       {listing.price_changes.length > 0 && (
         <p className="text-xs text-text-secondary">
           {listing.price_changes.map((c) => `${formatDate(c.changed_at)}: ${Math.round(c.old_price)}→${Math.round(c.new_price)}€`).join(" · ")}
@@ -553,7 +553,7 @@ export default function ListingManager({ item, onClose, onChanged }) {
                   {PLATFORM_LABELS[x.platform]}: {formatDate(x.listed_at)} eingestellt
                   {x.current_price != null && ` fuer ${Math.round(x.current_price)}€`} · {STATUS_LABELS[x.status]}
                 </p>
-                {x.via_ebay_api && <EbayTracking itemId={item.id} listing={x} />}
+                {x.via_ebay_api && <EbayTracking itemId={item.id} listingId={x.id} />}
               </div>
             ))}
           </div>

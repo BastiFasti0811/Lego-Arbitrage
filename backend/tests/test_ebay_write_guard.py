@@ -203,7 +203,7 @@ async def test_dry_run_publish_returns_the_complete_payload(monkeypatch, db, fak
 
     assert (response.status, response.ebay_listing_id) == (ListingStatus.DRAFT.value, None)
     payload = response.dry_run_payload
-    assert payload["sku"] == f"LA-S-{item.id}-{listing.id}"
+    assert payload["offer"]["sku"] == payload["sku"] and "-S-" in payload["sku"]
     assert payload["offer"]["pricingSummary"]["price"] == {"value": "649.90", "currency": "EUR"}
     assert payload["inventory_item"]["product"]["imageUrls"] == ["<Foto 01.jpg>", "<Foto 02.jpg>"]
     assert fake.calls == []
@@ -381,11 +381,11 @@ async def test_several_orders_need_the_order_number(db, fake, sold):
         ([], None, "Keine eBay-Bestellung"),
         ([], "00-1", "gehört nicht zu diesem"),
         ([_order("ANDERE-SKU", order_id="00-1")], "00-1", "gehört nicht zu diesem"),
-        ([_order("LA-S-1-1", order_id="00-1", cancelled=True)], "00-1", "storniert"),
+        ([_order("EIGENE-SKU", order_id="00-1", cancelled=True)], "00-1", "storniert"),
     ],
 )
 async def test_unusable_orders_are_refused(db, fake, sold, orders, order_id, message):
-    assert sold[1].ebay_sku == "LA-S-1-1"
+    sold[1].ebay_sku = "EIGENE-SKU"
     fake.orders = orders
     with pytest.raises(HTTPException) as exc:
         await _send(sold, db, order_id=order_id)

@@ -45,7 +45,7 @@ from app.models.inventory import InventoryItem, InventoryItemType, InventoryStat
 from app.models.listing import OPEN_LISTING_STATUSES, Listing, ListingPlatform, ListingStatus
 from app.models.listing_posting_job import ListingPostingJob, PostingJobStatus
 from app.models.settings import AppSetting
-from app.services.ebay_api import EbayClient, EbayError, EbayInputError, EbayLimitError
+from app.services.ebay_api import EbayClient, EbayError, EbayInputError
 from app.services.listing_prepare import ListingPrepareError, activate_draft, check_item_can_be_listed
 from app.services.official_image import sync_image_note
 
@@ -71,6 +71,10 @@ _EBAY_CONDITION = {
     "USED_COMPLETE": ("USED_EXCELLENT", "Gebraucht, vollständig."),
     "USED_INCOMPLETE": ("USED_EXCELLENT", "Gebraucht, nicht vollständig — Details siehe Beschreibung."),
 }
+
+
+class EbayLimitError(EbayError):
+    """Tageslimit von eBay erreicht. Nichts ging raus."""
 
 
 # ── reine Regeln ────────────────────────────────────────────────────

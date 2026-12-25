@@ -104,10 +104,6 @@ class EbayConfirmationError(EbayError):
     """Schreibzugriff ohne Bestaetigung. Nichts ging raus."""
 
 
-class EbayLimitError(EbayError):
-    """Tageslimit von eBay erreicht. Nichts ging raus."""
-
-
 class EbayInputError(EbayError):
     """Der Entwurf taugt noch nicht fuer eBay (kein Foto, kein Preis, ...). Nichts ging raus."""
 
