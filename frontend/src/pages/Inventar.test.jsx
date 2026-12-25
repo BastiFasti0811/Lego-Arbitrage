@@ -49,7 +49,7 @@ const cockpit = (candidates) => ({
   lego_holding: 4,
   lego_without_photo: 1,
   drafts_ready: 1,
-  posting_today: { posted: 0, started: 0, max_per_day: 3, waiting_approval: 0, queued: 0, failed: 0, block: null },
+  posting_tasks: [{ listing_id: 1, item_id: 4, title: "LEGO 31109 Piratenschiff", price: 93, missing: [] }],
   candidates,
 });
 
@@ -154,6 +154,13 @@ describe("Inventar-Seite", () => {
     await userEvent.click(screen.getByRole("button", { name: /^ohne Foto/ }));
     await waitFor(() => expect(visibleNames()).toEqual(["Kran"]));
     expect(screen.getByLabelText("Inserat")).toHaveValue("");
+  });
+
+  it("oeffnet aus der Aufgabe 'Anzeige einstellen' den Posten", async () => {
+    renderPage();
+    await screen.findByText("Schaufelradbagger", { selector: "h3" });
+    await userEvent.click(await screen.findByRole("button", { name: "Übergabepaket öffnen: LEGO 31109 Piratenschiff" }));
+    expect(screen.getByRole("dialog", { name: "Listings" })).toHaveTextContent("Piratenschiff");
   });
 
   it.each([

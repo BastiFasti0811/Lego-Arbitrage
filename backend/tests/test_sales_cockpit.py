@@ -1,6 +1,6 @@
 """Verkaufs-Cockpit (Plan KW 45): Kopfzahlen und Kandidaten gegen echte Zeilen."""
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 
 import pytest
 from sqlalchemy import create_engine, event
@@ -10,13 +10,11 @@ from app.models import Base
 from app.models.inventory import InventoryItem, InventoryItemType, InventoryStatus
 from app.models.inventory_photo import InventoryPhoto
 from app.models.listing import Listing, ListingStatus
-from app.models.listing_posting_job import ListingPostingJob, PostingJobStatus
 from app.services.sales_cockpit import (
     build_cockpit,
-    count_posting_today,
     is_ready_to_post,
-    load_cockpit,
     pick_candidates,
+    posting_tasks,
 )
 
 # Montag 02.11.2026, 10:00 Berlin (MEZ, UTC+1)
@@ -95,21 +93,6 @@ def _item(
     return item
 
 
-def _job(session, status, *, started=None, finished=None, requested=None, dry_run=False):
-    job = ListingPostingJob(
-        listing_id=None,
-        action="CREATE",
-        status=status,
-        dry_run=dry_run,
-        requested_at=requested or started or NOW,
-        started_at=started,
-        finished_at=finished,
-    )
-    session.add(job)
-    session.flush()
-    return job
-
-
 def test_without_photo_counts_lego_in_stock_only(session):
     _item(session, photos=0, set_number="1")
     _item(session, photos=0, set_number="2")
@@ -118,7 +101,7 @@ def test_without_photo_counts_lego_in_stock_only(session):
     _item(session, photos=0, status=InventoryStatus.SOLD.value, set_number="5")
 
     items = session.query(InventoryItem).all()
-    cockpit = build_cockpit(items, [], NOW)
+    cockpit = build_cockpit(items)
 
     assert cockpit.lego_holding == 3
     assert cockpit.lego_without_photo == 2
@@ -143,7 +126,7 @@ def test_ready_needs_draft_with_price_and_photo_and_no_running_ad(session):
     )
 
     items = session.query(InventoryItem).all()
-    cockpit = build_cockpit(items, [], NOW)
+    cockpit = build_cockpit(items)
 
     assert cockpit.drafts_ready == 2
     assert {i.id for i in items if is_ready_to_post(i)} == {ready.id, generic.id}
@@ -191,36 +174,23 @@ def test_candidate_drops_out_once_draft_is_prepared(session):
     assert pick_candidates([item]) == []
 
 
-def test_posting_today_uses_berlin_day_and_ignores_dry_runs(session):
-    berlin_midnight = datetime(2026, 11, 1, 23, 0, tzinfo=UTC)
-    _job(session, PostingJobStatus.POSTED.value, started=NOW - timedelta(hours=2), finished=NOW - timedelta(hours=2))
-    _job(  # 00:30 Berlin: schon heute
-        session,
-        PostingJobStatus.POSTED.value,
-        started=berlin_midnight + timedelta(minutes=30),
-        finished=berlin_midnight + timedelta(minutes=35),
+def test_posting_tasks_list_open_kleinanzeigen_drafts_ready_ones_first(session):
+    draft = ListingStatus.DRAFT.value
+    no_photo = _item(session, photos=0, listings=[(draft, 500.0)], set_number="1")
+    cheap = _item(session, photos=1, listings=[(draft, 20.0)], set_number="2")
+    top = _item(session, photos=1, listings=[(draft, 90.0)], set_number="3")
+    _item(session, photos=1, listings=[(draft, 90.0, "EBAY")], set_number="4")  # eBay laeuft ueber die API
+    _item(session, photos=1, listings=[(ListingStatus.ACTIVE.value, 90.0)], set_number="5")  # erledigt
+    _item(session, photos=1, listings=[(draft, 90.0)], status=InventoryStatus.SOLD.value, set_number="6")
+    _item(  # laeuft schon auf eBay
+        session, photos=1, listings=[(draft, 90.0), (ListingStatus.ACTIVE.value, 90.0, "EBAY")], set_number="7"
     )
-    _job(  # 23:30 Berlin gestern
-        session,
-        PostingJobStatus.POSTED.value,
-        started=berlin_midnight - timedelta(minutes=30),
-        finished=berlin_midnight - timedelta(minutes=25),
-    )
-    _job(session, PostingJobStatus.DRAFT_SAVED.value, started=NOW, finished=NOW, dry_run=True)
-    _job(session, PostingJobStatus.FAILED.value, started=NOW - timedelta(hours=1), finished=NOW - timedelta(hours=1))
-    _job(session, PostingJobStatus.REQUESTED.value, requested=NOW - timedelta(days=2))
-    _job(session, PostingJobStatus.REQUESTED.value)
-    _job(session, PostingJobStatus.APPROVED.value)
 
-    today = count_posting_today(session.query(ListingPostingJob).all(), NOW)
+    tasks = posting_tasks(session.query(InventoryItem).all())
 
-    assert today.posted == 2
-    assert today.started == 3  # zwei online, einer fehlgeschlagen; der Testlauf zaehlt nicht
-    assert today.max_per_day == 3
-    assert today.failed == 1
-    assert today.waiting_approval == 2  # auch der von vorgestern
-    assert today.queued == 1
-    assert today.block is not None and "Tageslimit" in today.block
+    assert [t.item_id for t in tasks] == [top.id, cheap.id, no_photo.id]
+    assert tasks[0].missing == []
+    assert tasks[-1].missing == ["Keine Fotos am Posten hinterlegt"]
 
 
 async def test_route_returns_cockpit_from_database(session):
@@ -230,8 +200,6 @@ async def test_route_returns_cockpit_from_database(session):
     top = _item(session, photos=3, market=250.0, set_number="2")
     _item(session, photos=1, market=150.0, listings=[(ListingStatus.DRAFT.value, 150.0)], set_number="3")
     _item(session, photos=0, status=InventoryStatus.SOLD.value, set_number="4")
-    _job(session, PostingJobStatus.POSTED.value, started=datetime.now(UTC), finished=datetime.now(UTC))
-    _job(session, PostingJobStatus.CANCELLED.value, requested=datetime(2026, 1, 1, tzinfo=UTC))
     session.commit()
 
     response = await cockpit_routes.sales_cockpit(session=_AsyncSessionAdapter(session))
@@ -239,23 +207,7 @@ async def test_route_returns_cockpit_from_database(session):
     assert response.lego_holding == 3
     assert response.lego_without_photo == 1
     assert response.drafts_ready == 1
-    assert response.posting_today.posted == 1
-    assert response.posting_today.waiting_approval == 0
+    assert [t.price for t in response.posting_tasks] == [150.0]
+    assert response.posting_tasks[0].missing == []
     assert [c.item_id for c in response.candidates] == [top.id]
     assert response.candidates[0].photo_count == 3
-
-
-async def test_load_cockpit_skips_old_finished_jobs(session):
-    _job(
-        session,
-        PostingJobStatus.POSTED.value,
-        started=datetime(2026, 10, 1, tzinfo=UTC),
-        finished=datetime(2026, 10, 1, tzinfo=UTC),
-    )
-    session.commit()
-
-    cockpit = await load_cockpit(_AsyncSessionAdapter(session), NOW)
-
-    assert cockpit.posting_today.posted == 0
-    assert cockpit.posting_today.started == 0
-    assert cockpit.posting_today.block is None

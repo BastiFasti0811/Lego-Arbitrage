@@ -18,7 +18,7 @@
 - Backend: Python 3.12, FastAPI, SQLAlchemy, Celery, PostgreSQL, Redis
 - Frontend: Vite, React 19, React Router, TanStack Query
 - Reverse Proxy: Caddy in Produktion, lokales `nginx` nur fuer den Dev-Stack
-- Scraping: Playwright, httpx und BeautifulSoup
+- Scraping: httpx und BeautifulSoup
 
 ## Produktlogik
 - Einzelanalysen laufen ueber `/api/analysis/analyze`.

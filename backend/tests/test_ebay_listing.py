@@ -27,7 +27,6 @@ from app.models import Base
 from app.models.inventory import InventoryItem, InventoryItemType, InventoryStatus
 from app.models.inventory_photo import InventoryPhoto
 from app.models.listing import Listing, ListingStatus
-from app.models.listing_posting_job import ListingPostingJob, PostingJobStatus
 from app.services import ebay_api, ebay_listing
 from app.services.ebay_api import EbayClient, EbayConfig, EbayError, consent_url, extract_auth_code
 from app.services.ebay_listing import (
@@ -595,26 +594,6 @@ async def test_ebay_sale_marks_item_sold_and_reports_open_kleinanzeigen_ad(db, f
         assert (await ebay_listing.sync_sales(db, again, NOW)).sold == []
 
 
-async def test_ebay_sale_cancels_waiting_kleinanzeigen_posting_job(db, fake, client, photo_root):
-    listing, item = await _published(db, fake, photo_root)
-    ka = Listing(item_id=item.id, platform="KLEINANZEIGEN", status=ListingStatus.DRAFT.value, price_type="VB")
-    db.add(ka)
-    db._session.flush()
-    job = ListingPostingJob(
-        listing_id=ka.id, action="CREATE", status=PostingJobStatus.APPROVED.value, requested_at=NOW
-    )
-    db.add(job)
-    db._session.flush()
-    db._session.refresh(item)
-    fake.orders = [_order(listing.ebay_sku)]
-
-    async with client:
-        await ebay_listing.sync_sales(db, client, NOW)
-
-    assert job.status == PostingJobStatus.CANCELLED.value
-    assert job.error == "Auf eBay verkauft"
-
-
 async def test_cancelled_order_and_foreign_sku_change_nothing(db, fake, client, photo_root):
     listing, item = await _published(db, fake, photo_root)
     fake.orders = [_order(listing.ebay_sku, cancelled=True), _order("FREMD-1")]
@@ -891,24 +870,6 @@ async def test_split_is_possible_after_ending_the_ebay_offer(monkeypatch, db, fa
         await ebay_listing.end_and_sync(db, listing, client)
     response = await split_inventory_item(item.id, SplitRequest(split_quantity=1), session=db)
     assert (item.quantity, response.quantity) == (2, 1)
-
-
-async def test_running_kleinanzeigen_job_is_flagged_not_cancelled(db, fake, client, photo_root):
-    listing, item = await _published(db, fake, photo_root)
-    ka = Listing(item_id=item.id, platform="KLEINANZEIGEN", status=ListingStatus.DRAFT.value, price_type="VB")
-    db.add(ka)
-    db._session.flush()
-    job = ListingPostingJob(
-        listing_id=ka.id, action="CREATE", status=PostingJobStatus.IN_PROGRESS.value, requested_at=NOW
-    )
-    db.add(job)
-    db._session.flush()
-    db._session.refresh(item)
-    fake.orders = [_order(listing.ebay_sku)]
-    async with client:
-        result = await ebay_listing.sync_sales(db, client, NOW)
-    assert job.status == PostingJobStatus.IN_PROGRESS.value
-    assert "stellt gerade ein" in format_sync_message(result)
 
 
 async def test_incomplete_draft_is_400_not_502(monkeypatch, db, fake, photo_root):

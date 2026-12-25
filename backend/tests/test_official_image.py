@@ -3,6 +3,7 @@ kennzeichnen. Ueber eine echte AsyncSession, damit Nachladefehler auffallen."""
 
 import base64
 import io
+import zipfile
 from datetime import date
 
 import httpx
@@ -21,9 +22,11 @@ from app.models import Base, get_session
 from app.models.inventory import InventoryItem, InventoryStatus
 from app.models.inventory_photo import InventoryPhoto
 from app.models.listing import Listing, ListingStatus
-from app.services import ebay_listing, ka_posting
+from app.services import ebay_listing
 from app.services.catalog import CatalogImage, CatalogRateLimitedError, MockCatalog
 from app.services.ebay_api import EbayInputError
+from app.services.ka_handover import NO_PHOTOS, build_handover, build_zip
+from app.services.listing_photos import export_photos
 from app.services.listing_rules import KA_BODY_MAX
 from app.services.official_image import with_image_note
 from app.services.sales_cockpit import has_photo
@@ -128,6 +131,13 @@ async def _load(sessions, item_id) -> InventoryItem:
 
 async def _bodies(sessions, item_id) -> dict[str, str]:
     return {x.platform: x.body for x in (await _load(sessions, item_id)).listings}
+
+
+def _zip(handover, item, storage) -> tuple[list[str], str, list[tuple[int, int]]]:
+    with zipfile.ZipFile(io.BytesIO(build_zip(handover, item, storage))) as archive:
+        names = archive.namelist()
+        sizes = [Image.open(io.BytesIO(archive.read(name))).size for name in names[1:]]
+        return names, archive.read("anzeige.txt").decode(), sizes
 
 
 def _upload():
@@ -314,7 +324,7 @@ async def test_the_note_never_lifts_the_text_over_the_kleinanzeigen_limit(sessio
     assert with_image_note(cut, item, "KLEINANZEIGEN") == cut  # kuerzt nicht bei jedem Lauf weiter
 
     assert with_image_note(long_text, item, "EBAY").startswith(long_text.rstrip())
-    # Schon ohne Hinweis zu lang: nicht still kuerzen, der Einstell-Auftrag meldet es.
+    # Schon ohne Hinweis zu lang: nicht still kuerzen, das Uebergabepaket meldet es.
     too_long = "x" * (KA_BODY_MAX + 1)
     assert with_image_note(too_long, item, "KLEINANZEIGEN").startswith(too_long)
 
@@ -335,7 +345,7 @@ async def test_image_and_note_go_out_together(sessions, storage, client, catalog
     await client.post(f"/inventory/{item_id}/photos/official")
     item = await _load(sessions, item_id)
 
-    paths = ka_posting.export_photos(item, storage, tmp_path / "export", platform=platform)
+    paths = export_photos(item, storage, tmp_path / "export", platform=platform)
 
     assert len(paths) == (3 if shown else 2)
     with Image.open(paths[0]) as first, Image.open(paths[-1]) as last:
@@ -366,10 +376,11 @@ async def test_official_image_alone_is_no_photo(sessions, storage, client, catal
     item = await _load(sessions, item_id)
 
     assert has_photo(item) is False
-    assert ka_posting.export_photos(item, storage, tmp_path / "export") == []
+    assert export_photos(item, storage, tmp_path / "export") == []
     draft = next(x for x in item.listings if x.platform == "KLEINANZEIGEN")
-    with pytest.raises(ka_posting.PostingError, match="Ohne Foto"):
-        ka_posting.check_listing_postable(draft, item)
+    handover = build_handover(draft, item)
+    assert (handover.missing, handover.photo_count, handover.body) == ([NO_PHOTOS], 0, "Toller Falke.")
+    assert _zip(handover, item, storage)[0] == ["anzeige.txt"]
     draft.platform = "EBAY"
     with pytest.raises(EbayInputError, match="mindestens ein Foto"):
         ebay_listing.check_publishable(draft, item)
@@ -380,7 +391,40 @@ async def test_missing_own_files_do_not_leave_the_official_image_alone(sessions,
     await client.post(f"/inventory/{item_id}/photos/official")
     (storage / str(item_id) / "own0.jpg").unlink()
 
-    assert ka_posting.export_photos(await _load(sessions, item_id), storage, tmp_path / "export") == []
+    assert export_photos(await _load(sessions, item_id), storage, tmp_path / "export") == []
+
+
+async def test_handover_package_carries_image_and_note(sessions, storage, client, catalog):
+    item_id = await _item(sessions, storage, condition="USED_COMPLETE")
+    official = (await client.post(f"/inventory/{item_id}/photos/official")).json()[-1]
+    # Das offizielle Bild steht hinten, auch wenn die Sortierung etwas anderes sagt.
+    async with sessions() as session:
+        (await session.get(InventoryPhoto, official["id"])).sort_order = -1
+        await session.commit()
+    item = await _load(sessions, item_id)
+    draft = next(x for x in item.listings if x.platform == "KLEINANZEIGEN")
+    draft.body = "Toller Falke."  # von Hand geleert: das Paket setzt den Hinweis trotzdem
+
+    handover = build_handover(draft, item)
+
+    assert (handover.photo_count, handover.missing) == (3, [])
+    assert handover.body == f"Toller Falke.\n\n{NOTE}"
+    names, text, sizes = _zip(handover, item, storage)
+    assert names == ["anzeige.txt", "01.jpg", "02.jpg", "03.jpg"]
+    assert NOTE in text and "FEHLT NOCH" not in text
+    assert [size == (1600, 1600) for size in sizes] == [False, False, True]
+
+
+async def test_handover_package_without_own_files_has_no_official_image(sessions, storage, client, catalog):
+    item_id = await _item(sessions, storage, own=1)
+    await client.post(f"/inventory/{item_id}/photos/official")
+    (storage / str(item_id) / "own0.jpg").unlink()
+    item = await _load(sessions, item_id)
+    draft = next(x for x in item.listings if x.platform == "KLEINANZEIGEN")
+
+    names, text, _ = _zip(build_handover(draft, item), item, storage)
+
+    assert names == ["anzeige.txt"] and "Keine Fotodatei auf dem Server" in text
 
 
 # ── Bildpipeline ─────────────────────────────────────────────────────
