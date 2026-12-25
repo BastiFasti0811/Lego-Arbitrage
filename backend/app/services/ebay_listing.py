@@ -16,7 +16,9 @@ Bestellungen ab (`end_and_sync`), und der Verkaufsabgleich (`sync_sales`,
 Celery) markiert auf eBay Verkauftes im Inventar und meldet offene Anzeigen
 auf anderen Kanaelen.
 
-Eingestellt wird nur auf Sebastians Klick (App) oder Befehl, nie automatisch.
+Eingestellt, geaendert und beendet wird nur auf Sebastians Klick (App) oder
+Befehl, nie automatisch, und nur mit `EBAY_DRY_RUN=false`. Im Testmodus enden
+diese Ablaeufe ohne Netz mit `EbayDryRunError` (samt den gebauten Daten).
 Der Service committet nicht.
 """
 
@@ -25,6 +27,7 @@ from __future__ import annotations
 import html
 import json
 import tempfile
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -42,7 +45,7 @@ from app.models.inventory import InventoryItem, InventoryItemType, InventoryStat
 from app.models.listing import OPEN_LISTING_STATUSES, Listing, ListingPlatform, ListingStatus
 from app.models.listing_posting_job import ListingPostingJob, PostingJobStatus
 from app.models.settings import AppSetting
-from app.services.ebay_api import EbayClient, EbayError, EbayInputError
+from app.services.ebay_api import EbayClient, EbayError, EbayInputError, EbayLimitError
 from app.services.listing_prepare import ListingPrepareError, activate_draft, check_item_can_be_listed
 from app.services.official_image import sync_image_note
 
@@ -50,6 +53,11 @@ logger = structlog.get_logger()
 
 # Auf eBay kaeuflich; nur so lange darf der Abgleich buchen.
 _LIVE_STATUSES = (ListingStatus.ACTIVE.value, ListingStatus.PAUSED.value)
+
+# "Each listing can be revised up to 250 times in one calendar day" (Inventory
+# API, updateOffer/bulkUpdatePriceQuantity, abgerufen 25.12.2026). Welche Zeitzone
+# der Kalendertag hat, sagt eBay nicht; 250 in 24 Stunden haelt ihn in jeder ein.
+EBAY_MAX_REVISIONS_PER_DAY = 250
 
 EBAY_TITLE_MAX = 80
 EBAY_MAX_PHOTOS = 10  # export_photos liefert hoechstens so viele; eBay nimmt bis 24
@@ -194,6 +202,16 @@ async def resolve_policies(client: EbayClient) -> PolicyIds:
     return PolicyIds(fulfillment=resolved["fulfillment"], payment=resolved["payment"], returns=resolved["return"])
 
 
+def _planned_policies() -> PolicyIds:
+    """Fuer den Testmodus: ohne Nachfrage bei eBay, Platzhalter statt gesuchter IDs."""
+    found_by_name = f"<Richtlinie „{settings.ebay_policy_name}“>"
+    return PolicyIds(
+        fulfillment=settings.ebay_fulfillment_policy_id or found_by_name,
+        payment=settings.ebay_payment_policy_id or found_by_name,
+        returns=settings.ebay_return_policy_id or found_by_name,
+    )
+
+
 # ── Einstellen, Preis, Beenden ──────────────────────────────────────
 
 
@@ -206,6 +224,8 @@ async def upload_photos(client: EbayClient, item: InventoryItem, photo_root: Pat
         paths = export_photos(item, photo_root, target, platform=ListingPlatform.EBAY.value)[:EBAY_MAX_PHOTOS]
         if not paths:
             raise EbayError("Keine Fotodatei gefunden — Fotos am Posten prüfen")
+        if client.config.dry_run:
+            return [f"<Foto {path.name}>" for path in paths]
         return [await client.upload_image(path.read_bytes(), path.name) for path in paths]
 
 
@@ -218,17 +238,23 @@ async def publish_listing(
     Schritt, speichert die Route sie trotzdem, und der naechste Versuch nimmt
     dasselbe Angebot statt ein zweites anzulegen."""
     check_publishable(listing, item)
+    client.require_confirmation("Einstellen")
+    policies = _planned_policies() if client.config.dry_run else await resolve_policies(client)
+    image_urls = await upload_photos(client, item, photo_root)
+    before = listing.body, listing.ebay_sku
     # Der Zustand kann sich seit dem Entwurf geaendert haben, und mit ihm die Bildauswahl.
     sync_image_note(listing, item)
-    policies = await resolve_policies(client)
     if not listing.ebay_sku:
         listing.ebay_sku = ebay_sku(item.id, listing.id, client.config.environment)
     sku = listing.ebay_sku
 
-    image_urls = await upload_photos(client, item, photo_root)
-    await client.put_inventory_item(sku, build_inventory_item(item, listing, image_urls))
-
+    inventory_item = build_inventory_item(item, listing, image_urls)
     offer = build_offer(item, listing, sku, policies)
+    if client.config.dry_run:
+        listing.body, listing.ebay_sku = before  # der Entwurf bleibt, wie er war
+    client.guard_write("Einstellen", {"sku": sku, "inventory_item": inventory_item, "offer": offer})
+
+    await client.put_inventory_item(sku, inventory_item)
     offer_id = listing.ebay_offer_id or await client.find_offer_id(sku)
     ebay_item_id = None
     if offer_id:
@@ -254,6 +280,10 @@ async def publish_listing(
     return url
 
 
+def _as_utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)  # SQLite liefert ohne Zeitzone
+
+
 def is_api_listing(listing: Listing) -> bool:
     return listing.platform == ListingPlatform.EBAY.value and bool(listing.ebay_offer_id and listing.ebay_sku)
 
@@ -262,6 +292,13 @@ async def push_price(listing: Listing, item: InventoryItem, new_price: float, cl
     """Neuen Preis eines aktiven API-Listings auf eBay setzen (vor dem Commit)."""
     if not is_api_listing(listing) or listing.status != ListingStatus.ACTIVE.value:
         return
+    # Jede uebernommene Aenderung steht als ListingPriceChange in der Historie.
+    since = datetime.now(UTC) - timedelta(days=1)
+    recent = sum(1 for change in listing.price_changes if _as_utc(change.changed_at) >= since)
+    if recent >= EBAY_MAX_REVISIONS_PER_DAY:
+        raise EbayLimitError(
+            f"eBay erlaubt höchstens {EBAY_MAX_REVISIONS_PER_DAY} Änderungen pro Angebot und Tag — morgen wieder"
+        )
     await client.update_price(sku=listing.ebay_sku, offer_id=listing.ebay_offer_id, price=new_price)
     logger.info("ebay.price_pushed", listing_id=listing.id, price=new_price)
 
@@ -271,6 +308,7 @@ async def _withdraw(listing: Listing, client: EbayClient) -> None:
         raise EbayError("Dieses Listing wurde nicht über die eBay-API eingestellt")
     if listing.status not in _LIVE_STATUSES:
         raise EbayError("Nur aktive eBay-Angebote lassen sich beenden")
+    client.guard_write("Beenden", {"sku": listing.ebay_sku, "offerId": listing.ebay_offer_id})
     offer = await client.get_offer(listing.ebay_offer_id)
     if offer is not None and offer.get("status") == "PUBLISHED":
         await client.withdraw_offer(listing.ebay_offer_id)
@@ -278,12 +316,6 @@ async def _withdraw(listing: Listing, client: EbayClient) -> None:
     else:
         # Schon beendet (ausverkauft, abgelaufen, in eBay von Hand): nur nachziehen.
         logger.info("ebay.already_ended", listing_id=listing.id)
-
-
-async def end_listing(listing: Listing, client: EbayClient) -> None:
-    """Angebot auf eBay zurueckziehen; das Listing bleibt als Historie (ENDED)."""
-    await _withdraw(listing, client)
-    listing.status = ListingStatus.ENDED.value
 
 
 async def end_and_sync(session: AsyncSession, listing: Listing, client: EbayClient) -> SyncResult:
@@ -327,8 +359,7 @@ class SyncResult:
     partial: list[str] = field(default_factory=list)  # Teilverkaeufe, von Hand aufteilen
     double_sales: list[str] = field(default_factory=list)  # schon anderswo verkauft, trotzdem eBay-Bestellung
     after_end: list[str] = field(default_factory=list)  # Bestellung erst nach dem Beenden sichtbar, von Hand buchen
-    withdrawn: int = 0  # auf anderem Kanal verkauft, eBay-Angebot zurueckgezogen
-    errors: list[str] = field(default_factory=list)  # nur Log und Task-Ergebnis, keine Meldung
+    still_running: list[str] = field(default_factory=list)  # anderswo verkauft, eBay-Angebot laeuft noch
 
 
 # Schon gemeldete Teilverkaeufe (SKU + Bestellnummern), damit Telegram nicht
@@ -350,11 +381,11 @@ async def _reported_partials(session: AsyncSession) -> tuple[AppSetting | None, 
 
 def _reported_orders(keys: list[str], sku: str) -> set[str]:
     """Bestellnummern, die zu dieser SKU schon gemeldet sind."""
-    parts = [key.split("|") for key in keys]  # "SKU|Nr,Nr" oder "double|SKU|Nr,Nr"
+    parts = [key.split("|") for key in keys]  # "SKU|Nr,Nr", "double|SKU|Nr,Nr" oder "running|SKU|"
     return {number for *_, key_sku, numbers in parts if key_sku == sku for number in numbers.split(",")}
 
 
-def _order_cancelled(order: dict) -> bool:
+def order_cancelled(order: dict) -> bool:
     state = (order.get("cancelStatus") or {}).get("cancelState")
     return state in ("CANCELED", "IN_PROGRESS")
 
@@ -434,6 +465,19 @@ def _after_end_hint(item: InventoryItem) -> str:
     return f"schon als verkauft eingetragen ({sold_via}). Ist das ein anderer Verkauf, eBay-Käufer kontaktieren"
 
 
+def orders_since(listings: Iterable[Listing], now: datetime) -> str:
+    """Ab wann getOrders Bestellungen zu diesen Listings liefern soll.
+
+    Ab dem fruehesten Einstell-Datum, damit auch alte Teilverkaeufe zaehlen;
+    mindestens das Standardfenster, hoechstens zwei Jahre (Grenze von getOrders)."""
+    since = now - timedelta(days=settings.ebay_order_lookback_days)
+    listed = [x.listed_at for x in listings if x.listed_at]
+    if listed:
+        earliest = datetime(min(listed).year, min(listed).month, min(listed).day, tzinfo=UTC) - timedelta(days=1)
+        since = max(min(since, earliest), now - timedelta(days=720))
+    return since.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
 async def sync_sales(
     session: AsyncSession, client: EbayClient, now: datetime | None = None, *, only: Listing | None = None
 ) -> SyncResult:
@@ -442,9 +486,11 @@ async def sync_sales(
     Idempotent: gebucht wird nur auf Listings, die noch ACTIVE/PAUSED sind.
     Beendete bleiben fuer das Standardfenster dabei, aber nur zum Melden: eBay
     zeigt Bestellungen mit Verzoegerung, und nach dem Beenden kann der Posten
-    geteilt, geaendert oder anders verkauft sein (#71). Danach in die
-    Gegenrichtung: ist ein Posten anderswo verkauft (Status SOLD), aber sein
-    eBay-Angebot laeuft noch, wird es zurueckgezogen.
+    geteilt, geaendert oder anders verkauft sein (#71).
+
+    Liest bei eBay nur. Ist ein Posten anderswo verkauft (Status SOLD), aber sein
+    eBay-Angebot laeuft noch, meldet der Abgleich das einmal; zurueckziehen kann es
+    nur Sebastian, weil jeder Schreibzugriff seine Bestaetigung braucht (#49).
 
     `only` beschraenkt den Lauf auf ein Listing."""
     now = now or datetime.now(UTC)
@@ -471,21 +517,14 @@ async def sync_sales(
     if not by_sku:
         return result
 
-    # Ab dem fruehesten Einstell-Datum, damit auch alte Teilverkaeufe zaehlen;
-    # mindestens das Standardfenster, hoechstens zwei Jahre (Grenze von getOrders).
-    listed = [x.listed_at for x in by_sku.values() if x.listed_at]
-    if listed:
-        earliest = datetime(min(listed).year, min(listed).month, min(listed).day, tzinfo=UTC) - timedelta(days=1)
-        since_dt = max(min(since_dt, earliest), now - timedelta(days=720))
-    since = since_dt.strftime("%Y-%m-%dT%H:%M:%S.000Z")
-    orders = await client.orders_modified_since(since)
+    orders = await client.orders_modified_since(orders_since(by_sku.values(), now))
     result.orders_seen = len(orders)
     sold_qty: dict[str, int] = {}
     order_ids: dict[str, set[str]] = {}
     revenue: dict[str, float] = {}
     last_sale: dict[str, date] = {}
     for order in orders:
-        if _order_cancelled(order):
+        if order_cancelled(order):
             continue
         for line in order.get("lineItems") or []:
             sku = line.get("sku")
@@ -533,6 +572,15 @@ async def sync_sales(
         result.sold.append(SaleNotice(_label(item), price, [(x.platform, x.url) for x in others], running))
         logger.info("ebay.sold", item_id=item.id, listing_id=listing.id, price=price, open_elsewhere=len(others))
 
+    # Beim Beenden (`only`) ist das Angebot schon zurueckgezogen.
+    for listing in by_sku.values() if only is None else ():
+        if listing.item.status != InventoryStatus.SOLD.value or listing.status not in OPEN_LISTING_STATUSES:
+            continue
+        key = f"running|{listing.ebay_sku}|"
+        if key not in reported:
+            result.still_running.append(_label(listing.item))
+            newly_reported.append(key)
+
     if newly_reported:
         value = json.dumps((reported + newly_reported)[-_REPORTED_KEEP:])
         if reported_row is None:
@@ -540,16 +588,6 @@ async def sync_sales(
             session.add(AppSetting(key=SETTING_REPORTED_PARTIALS, value=value, category="internal"))
         else:
             reported_row.value = value
-
-    for listing in by_sku.values():
-        if listing.item.status != InventoryStatus.SOLD.value or listing.status not in OPEN_LISTING_STATUSES:
-            continue
-        try:
-            await end_listing(listing, client)
-            result.withdrawn += 1
-        except EbayError as exc:
-            result.errors.append(f"{_label(listing.item)}: {exc.detail}")
-            logger.warning("ebay.withdraw_failed", listing_id=listing.id, error=exc.detail)
     return result
 
 
@@ -566,6 +604,11 @@ def format_sync_message(result: SyncResult) -> str | None:
             lines.append("   ↳ Kleinanzeigen-Agent stellt gerade ein — Anzeige prüfen und löschen")
     for text in result.double_sales:
         lines.append(f"🔴 Doppelt verkauft: {text} — Posten war schon anderswo verkauft, eBay-Käufer kontaktieren")
+    for label in result.still_running:
+        lines.append(
+            f"🔴 Anderswo verkauft, eBay-Angebot läuft noch: {label} — "
+            "in der App unter „Fällige Anpassungen“ beenden, sonst droht ein Doppelverkauf"
+        )
     for text in result.after_end:
         lines.append(f"🟠 Bestellung zu einem beendeten eBay-Angebot: {text}")
     for text in result.partial:

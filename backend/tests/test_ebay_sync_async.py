@@ -8,12 +8,15 @@ Unten dieselbe Umgebung ueber die HTTP-Routen: Beenden vor dem Abgleich und
 Mengenaenderung bei laufendem Angebot (#71).
 """
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
+from types import SimpleNamespace
 
 import httpx
 import pytest
 from fastapi import FastAPI
+from PIL import Image
 from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -21,6 +24,7 @@ from app.api.routes import inventory as inventory_routes
 from app.api.routes import listings as listing_routes
 from app.models import Base, get_session
 from app.models.inventory import InventoryItem, InventoryStatus
+from app.models.inventory_photo import InventoryPhoto
 from app.models.listing import Listing, ListingStatus
 from app.services import ebay_api
 from app.services.ebay_api import EbayClient, EbayConfig
@@ -30,7 +34,7 @@ from tests.test_ebay_listing import CONFIG, FakeEbay, _order
 
 SKU = "LA-S-1-1"
 ITEM = "/inventory/1"
-END = "/inventory/1/listings/1/end"
+END = "/inventory/1/listings/1/end?confirm_ebay=true"
 
 
 @pytest.fixture
@@ -134,7 +138,7 @@ async def test_full_sale_is_stored_and_a_second_run_changes_nothing(sessions, fa
 
     outcome = await ebay_sync._sync_async()
 
-    assert (outcome["sold"], outcome["errors"], outcome["notified"]) == (1, 0, True)
+    assert (outcome["sold"], outcome["notified"]) == (1, True)
     [item], [listing] = await _rows(sessions, InventoryItem), await _rows(sessions, Listing)
     assert item["status"] == InventoryStatus.SOLD.value
     assert (item["sell_price"], item["sell_date"], item["sell_platform"]) == (620.0, date(2026, 11, 1), "eBay")
@@ -143,7 +147,7 @@ async def test_full_sale_is_stored_and_a_second_run_changes_nothing(sessions, fa
 
     again = await ebay_sync._sync_async()
 
-    assert (again["sold"], again["partial"], again["withdrawn"], again["notified"]) == (0, 0, 0, False)
+    assert (again["sold"], again["partial"], again["still_running"], again["notified"]) == (0, 0, 0, False)
     assert await _rows(sessions, InventoryItem) == [item]
     assert await _rows(sessions, Listing) == [listing]
     assert len(messages) == 1
@@ -169,7 +173,7 @@ async def test_full_sale_reports_the_open_kleinanzeigen_ad(sessions, fake, messa
 
 
 async def test_the_other_branches_load_everything_they_read(sessions, fake, messages):
-    """Teilverkauf, Doppelverkauf und Zurueckziehen lesen `item`, aber keine weiteren Relationen."""
+    """Teilverkauf, Doppelverkauf und „laeuft noch“ lesen `item`, aber keine weiteren Relationen."""
     await _add_item(sessions, quantity=3)
     fake.orders = [_order(SKU)]
     assert (await ebay_sync._sync_async())["partial"] == 1
@@ -178,8 +182,8 @@ async def test_the_other_branches_load_everything_they_read(sessions, fake, mess
         (await session.execute(select(InventoryItem))).scalar_one().status = InventoryStatus.SOLD.value
         await session.commit()
     fake.orders = []
-    assert (await ebay_sync._sync_async())["withdrawn"] == 1
-    assert fake.withdrawn == ["O1"]
+    assert (await ebay_sync._sync_async())["still_running"] == 1
+    assert fake.withdrawn == []
 
     async with sessions() as session:
         (await session.execute(select(Listing))).scalar_one().status = ListingStatus.ACTIVE.value
@@ -354,7 +358,7 @@ async def test_end_command_books_and_reports_like_the_button(monkeypatch, sessio
     await _add_item(sessions)
     fake.orders = [_order(SKU)]
 
-    text = await ebay_setup._with_listing(1, "end")
+    text = await ebay_setup._with_listing(SimpleNamespace(command="end", listing_id=1, confirm=True))
 
     assert "beendet" in text and "Auf eBay verkauft" in text
     assert [x["status"] for x in await _rows(sessions, InventoryItem)] == [InventoryStatus.SOLD.value]
@@ -388,3 +392,58 @@ async def test_other_fields_stay_editable_while_the_ebay_offer_runs(sessions, fa
 
     assert saved.status_code == 200
     assert (saved.json()["quantity"], saved.json()["notes"]) == (2, "Karton leicht gedrückt")
+
+
+# ── Bestaetigung und Testmodus ueber die echten Adressen (#49) ───────
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("PATCH", "", {"current_price": 600.0}),
+        ("POST", "/end", None),
+        ("POST", "/suggestion/accept", None),
+        ("POST", "/ebay/tracking", {"tracking_number": "H1", "carrier": "Hermes"}),
+    ],
+)
+async def test_write_routes_ask_for_confirm_ebay(sessions, fake, http, method, path, body):
+    await _add_item(sessions)
+    async with sessions() as session:
+        (await session.execute(select(Listing))).scalar_one().suggested_price = 585.0
+        await session.commit()
+    before = await _rows(sessions, Listing)
+    url = f"/inventory/1/listings/1{path}"
+
+    refused = await http.request(method, url, json=body)
+
+    assert (refused.status_code, "Bestätigung" in refused.json()["detail"]) == (409, True)
+    assert fake.calls == []
+    assert await _rows(sessions, Listing) == before
+
+    await http.request(method, url, json=body, params={"confirm_ebay": "true"})
+    assert fake.calls != []
+
+
+async def test_dry_run_publish_leaves_the_stored_draft_untouched(monkeypatch, sessions, fake, http, tmp_path):
+    monkeypatch.setattr(EbayConfig, "from_settings", lambda: replace(CONFIG, dry_run=True))
+    monkeypatch.setattr(listing_routes, "PHOTO_STORAGE_ROOT", tmp_path)
+    (tmp_path / "1").mkdir()
+    Image.new("RGB", (40, 30), "red").save(tmp_path / "1" / "p.jpg")
+    await _add_item(sessions)
+    async with sessions() as session:
+        listing = (await session.execute(select(Listing))).scalar_one()
+        listing.status, listing.title, listing.body = ListingStatus.DRAFT.value, "LEGO 75192", "Text"
+        listing.ebay_sku = listing.ebay_offer_id = listing.ebay_listing_id = None
+        item = (await session.execute(select(InventoryItem))).scalar_one()
+        item.condition = "NEW_SEALED"
+        session.add(InventoryPhoto(item_id=1, filename="p.jpg", sort_order=0))
+        await session.commit()
+    before = await _rows(sessions, Listing)
+
+    response = await http.post("/inventory/1/listings/1/ebay/publish")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == ListingStatus.DRAFT.value
+    assert response.json()["dry_run_payload"]["sku"] == SKU
+    assert fake.calls == []
+    assert await _rows(sessions, Listing) == before

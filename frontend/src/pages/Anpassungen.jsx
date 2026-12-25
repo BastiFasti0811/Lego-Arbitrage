@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import SuggestionActions from "../components/SuggestionActions";
 import { useToast } from "../components/toastContext";
+import { confirmEbayWrite } from "../lib/ebayConfirm";
 import { formatEuro } from "../lib/euro";
 
 // "Fällige Anpassungen" (Spec Inventar, PR 3): was der tägliche Listing-Check
@@ -62,7 +63,7 @@ function EndLeftoverButton({ entry }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const end = useMutation({
-    mutationFn: () => api.endListing(entry.item_id, entry.listing.id),
+    mutationFn: () => api.endListing(entry.item_id, entry.listing.id, entry.listing.via_ebay_api),
     onSuccess: (ended) => {
       if (ended.sync_message) toast.warning(ended.sync_message);
       else toast.success("Anzeige als beendet markiert");
@@ -75,10 +76,10 @@ function EndLeftoverButton({ entry }) {
     <button
       type="button"
       disabled={end.isPending}
-      onClick={() => end.mutate()}
+      onClick={() => confirmEbayWrite(entry.listing, "Angebot auf eBay beenden?") && end.mutate()}
       className="text-xs px-3 py-1.5 rounded-lg border bg-bg-hover text-text-primary border-border hover:border-lego-yellow disabled:opacity-50"
     >
-      Gelöscht – beenden
+      {entry.listing.via_ebay_api ? "Auf eBay beenden" : "Gelöscht – beenden"}
     </button>
   );
 }
@@ -145,7 +146,7 @@ export default function Anpassungen() {
         <Section
           title="Verkauft, Anzeige läuft noch"
           count={leftovers.length}
-          hint="Anzeige auf der Plattform löschen, dann hier beenden."
+          hint="Anzeige auf der Plattform löschen, dann hier beenden. „Auf eBay beenden“ zieht das Angebot selbst zurück."
         >
           <ul className="grid gap-3 md:grid-cols-2">
             {leftovers.map((entry) => (

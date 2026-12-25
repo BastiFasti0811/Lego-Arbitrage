@@ -2,7 +2,9 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { copyListingText, downloadPhotos, isOfficialPhoto, photosForListing, PLATFORM_LABELS, platformCreateUrl } from "../pages/listingPrep";
+import { confirmEbayWrite } from "../lib/ebayConfirm";
 import { formatEuro } from "../lib/euro";
+import EbayTracking from "./EbayTracking";
 import SuggestionActions from "./SuggestionActions";
 import { useToast } from "./toastContext";
 
@@ -186,8 +188,12 @@ function EbayApiPanel({ item, listing, onDone }) {
   const toast = useToast();
   const { data: status } = useQuery({ queryKey: ["ebay-status"], queryFn: api.ebayStatus, staleTime: 5 * 60 * 1000 });
   const publish = useMutation({
-    mutationFn: () => api.publishOnEbay(item.id, listing.id),
-    onSuccess: () => {
+    mutationFn: () => api.publishOnEbay(item.id, listing.id, true),
+    onSuccess: (result) => {
+      if (result.dry_run_payload) {
+        toast.info("Testmodus: Daten nur geloggt, nichts an eBay geschickt");
+        return;
+      }
       toast.success("Auf eBay eingestellt");
       onDone();
     },
@@ -195,16 +201,29 @@ function EbayApiPanel({ item, listing, onDone }) {
   });
   if (!status?.configured) return null;
   const sandbox = status.environment !== "production";
+  const target = sandbox ? "In der eBay-Sandbox einstellen" : "Auf eBay einstellen";
+  const preview = publish.data?.dry_run_payload;
+  const handlePublish = () => {
+    if (status.dry_run || confirm(`${target}: „${listing.title}“ für ${formatEuro(listing.current_price)}?`)) publish.mutate();
+  };
   return (
     <div className="rounded-lg border border-border p-3 space-y-2">
       <p className="text-xs text-text-secondary">
         Über die eBay-API als Festpreisangebot einstellen: Titel, Text, Preis und Fotos aus diesem Entwurf.
-        {sandbox && " Sandbox — nichts geht live."}
+        {status.dry_run
+          ? " Testmodus: Die App baut die Daten und loggt sie, an eBay geht nichts."
+          : sandbox && " Sandbox — nichts geht live."}
       </p>
-      <button type="button" disabled={publish.isPending} onClick={() => publish.mutate()}
+      <button type="button" disabled={publish.isPending} onClick={handlePublish}
         className="text-xs px-3 py-1.5 rounded-lg font-bold bg-lego-yellow text-black hover:bg-lego-yellow/90 disabled:opacity-50">
-        {publish.isPending ? "eBay arbeitet …" : sandbox ? "In der eBay-Sandbox einstellen" : "Auf eBay einstellen"}
+        {status.dry_run ? "Testlauf: eBay-Daten erzeugen" : publish.isPending ? "eBay arbeitet …" : target}
       </button>
+      {preview && (
+        <details className="text-xs text-text-secondary">
+          <summary className="cursor-pointer select-none">Daten, die an eBay gehen würden</summary>
+          <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(preview, null, 2)}</pre>
+        </details>
+      )}
     </div>
   );
 }
@@ -398,7 +417,7 @@ function OpenListing({ itemId, listing, onDone }) {
   const [priceDraft, setPriceDraft] = useState("");
   const [error, setError] = useState(null);
   const patch = useMutation({
-    mutationFn: (data) => api.updateListing(itemId, listing.id, data),
+    mutationFn: (data) => api.updateListing(itemId, listing.id, data, listing.via_ebay_api),
     onSuccess: () => {
       setError(null);
       onDone();
@@ -406,7 +425,7 @@ function OpenListing({ itemId, listing, onDone }) {
     onError: (err) => setError(err.message),
   });
   const end = useMutation({
-    mutationFn: () => api.endListing(itemId, listing.id),
+    mutationFn: () => api.endListing(itemId, listing.id, listing.via_ebay_api),
     onSuccess: (ended) => {
       setError(null);
       // Beim Beenden eines eBay-Angebots gleicht die App dessen Bestellungen ab (#71).
@@ -415,6 +434,11 @@ function OpenListing({ itemId, listing, onDone }) {
     },
     onError: (err) => setError(err.message),
   });
+  const changePrice = () => {
+    if (priceDraft && confirmEbayWrite(listing, `Preis auf eBay auf ${formatEuro(Number(priceDraft))} ändern?`)) {
+      patch.mutate({ current_price: Number(priceDraft) });
+    }
+  };
 
   return (
     <div className="space-y-2">
@@ -434,13 +458,13 @@ function OpenListing({ itemId, listing, onDone }) {
         <input type="number" step="0.01" placeholder="Neuer Preis" value={priceDraft}
           onChange={(e) => setPriceDraft(e.target.value)}
           className="w-28 bg-bg-primary border border-border rounded px-2 py-1 text-sm text-text-primary" />
-        <button onClick={() => priceDraft && patch.mutate({ current_price: Number(priceDraft) })}
+        <button onClick={changePrice}
           className="text-xs px-2 py-1 rounded bg-bg-hover text-text-primary border border-border">Preis aendern</button>
         <button onClick={() => patch.mutate({ status: listing.status === "PAUSED" ? "ACTIVE" : "PAUSED" })}
           className="text-xs px-2 py-1 rounded bg-bg-hover text-text-primary border border-border">
           {listing.status === "PAUSED" ? "Fortsetzen" : "Pausieren"}
         </button>
-        <button onClick={() => end.mutate()} disabled={end.isPending}
+        <button onClick={() => confirmEbayWrite(listing, "Angebot auf eBay beenden?") && end.mutate()} disabled={end.isPending}
           className="text-xs px-2 py-1 rounded bg-bg-hover text-no-go border border-border disabled:opacity-50">Beendet/geloescht</button>
       </div>
       {listing.suggested_price != null && listing.status === "ACTIVE" && (
@@ -453,6 +477,7 @@ function OpenListing({ itemId, listing, onDone }) {
         </div>
       )}
       {error && <p className="text-xs text-no-go">{error}</p>}
+      {listing.via_ebay_api && <EbayTracking itemId={itemId} listing={listing} />}
       {listing.price_changes.length > 0 && (
         <p className="text-xs text-text-secondary">
           {listing.price_changes.map((c) => `${formatDate(c.changed_at)}: ${Math.round(c.old_price)}→${Math.round(c.new_price)}€`).join(" · ")}
@@ -523,10 +548,13 @@ export default function ListingManager({ item, onClose, onChanged }) {
           <div className="border-t border-border/50 pt-3 mt-1">
             <p className="text-xs font-bold text-text-secondary mb-1">Historie</p>
             {history.map((x) => (
-              <p key={x.id} className="text-xs text-text-secondary">
-                {PLATFORM_LABELS[x.platform]}: {formatDate(x.listed_at)} eingestellt
-                {x.current_price != null && ` fuer ${Math.round(x.current_price)}€`} · {STATUS_LABELS[x.status]}
-              </p>
+              <div key={x.id}>
+                <p className="text-xs text-text-secondary">
+                  {PLATFORM_LABELS[x.platform]}: {formatDate(x.listed_at)} eingestellt
+                  {x.current_price != null && ` fuer ${Math.round(x.current_price)}€`} · {STATUS_LABELS[x.status]}
+                </p>
+                {x.via_ebay_api && <EbayTracking itemId={item.id} listing={x} />}
+              </div>
             ))}
           </div>
         )}

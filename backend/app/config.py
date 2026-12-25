@@ -61,6 +61,10 @@ class Settings(BaseSettings):
     # Ablauf und Einrichtung: docs/ebay.md. Ohne Client-ID, Secret und
     # Refresh-Token ist die Anbindung aus; die App zeigt dann keinen Knopf.
     ebay_environment: str = Field(default="sandbox", pattern=r"^(sandbox|production)$")
+    # Schreib-Schalter, unabhaengig von der Umgebung: Solange er an ist, baut und
+    # loggt die App nur die Daten. Auch ausgeschaltet geht ein Schreibzugriff nur
+    # mit Bestaetigung je Aktion raus (`EbayClient.guard_write`).
+    ebay_dry_run: bool = True
     ebay_client_id: str | None = None
     ebay_client_secret: str | None = None
     # RuName ("eBay Redirect URL name") aus dem Developer-Portal, kein Secret.

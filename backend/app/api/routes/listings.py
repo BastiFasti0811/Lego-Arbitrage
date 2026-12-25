@@ -22,12 +22,15 @@ from app.models.inventory import InventoryItem, InventoryStatus
 from app.models.listing import OPEN_LISTING_STATUSES, Listing, ListingStatus
 from app.models.listing_posting_job import OPEN_POSTING_STATUSES, ListingPostingJob, PostingJobStatus
 from app.security.link_url import OptionalLinkUrl
-from app.services import ebay_listing
+from app.services import ebay_listing, ebay_tracking
 from app.services.ebay_api import (
     EbayClient,
     EbayConfig,
+    EbayConfirmationError,
+    EbayDryRunError,
     EbayError,
     EbayInputError,
+    EbayLimitError,
     EbayNotConfiguredError,
     is_configured,
 )
@@ -131,6 +134,8 @@ class ListingResponse(BaseModel):
     created_at: datetime
     # eBay-Artikelnummer, wenn die App das Listing ueber die Sell API eingestellt hat.
     ebay_listing_id: str | None = None
+    # Aendern und Beenden gehen an eBay und brauchen `confirm_ebay=true`.
+    via_ebay_api: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -177,6 +182,7 @@ def to_listing_response(listing: Listing) -> ListingResponse:
         price_changes=[PriceChangeResponse.model_validate(change) for change in listing.price_changes],
         created_at=listing.created_at,
         ebay_listing_id=getattr(listing, "ebay_listing_id", None),
+        via_ebay_api=bool(getattr(listing, "ebay_offer_id", None)) and ebay_listing.is_api_listing(listing),
     )
 
 
@@ -212,21 +218,27 @@ def _reject_unconfirmed_draft(item: InventoryItem) -> None:
 PHOTO_STORAGE_ROOT = Path(settings.media_root) / "inventory_photos"
 
 
-def ebay_client() -> EbayClient:
-    """Eigene Funktion, damit Tests sie ersetzen koennen."""
-    return EbayClient(EbayConfig.from_settings())
+def ebay_client(confirmed: bool) -> EbayClient:
+    """Eigene Funktion, damit Tests sie ersetzen koennen.
+
+    `confirmed` kommt aus `confirm_ebay` der Anfrage: Die App setzt es erst, wenn
+    Sebastian im Dialog zugestimmt hat (#49)."""
+    return EbayClient(EbayConfig.from_settings(), confirmed=confirmed)
 
 
 def _ebay_http_error(exc: EbayError) -> HTTPException:
-    # Entwurf unvollstaendig: 400. Nicht eingerichtet: 409. eBay lehnt ab: 502 mit eBays Text.
+    # Eingabe unvollstaendig: 400. Nicht eingerichtet, Testmodus oder nicht bestaetigt: 409.
+    # Tageslimit: 429. eBay lehnt ab: 502 mit eBays Text.
     if isinstance(exc, EbayInputError):
         return HTTPException(status_code=400, detail=exc.detail)
-    if isinstance(exc, EbayNotConfiguredError):
+    if isinstance(exc, EbayNotConfiguredError | EbayDryRunError | EbayConfirmationError):
         return HTTPException(status_code=409, detail=exc.detail)
+    if isinstance(exc, EbayLimitError):
+        return HTTPException(status_code=429, detail=exc.detail)
     return HTTPException(status_code=502, detail=exc.detail)
 
 
-async def _push_ebay_price(listing: Listing, new_price: float, session: AsyncSession) -> None:
+async def _push_ebay_price(listing: Listing, new_price: float, session: AsyncSession, confirmed: bool) -> None:
     """Preisaenderung eines per API eingestellten eBay-Angebots zuerst zu eBay
     schicken; lehnt eBay ab, bleibt der Preis in der App unveraendert."""
     if not ebay_listing.is_api_listing(listing) or listing.status != ListingStatus.ACTIVE.value:
@@ -235,7 +247,7 @@ async def _push_ebay_price(listing: Listing, new_price: float, session: AsyncSes
         return
     item = await _get_item(listing.item_id, session)
     try:
-        async with ebay_client() as client:
+        async with ebay_client(confirmed) as client:
             await ebay_listing.push_price(listing, item, new_price, client)
     except EbayError as exc:
         raise _ebay_http_error(exc) from exc
@@ -445,7 +457,11 @@ def _changes_posted_fields(listing: Listing, data: ListingUpdate) -> bool:
 
 @router.patch("/{item_id}/listings/{listing_id}", response_model=ListingResponse)
 async def update_listing(
-    item_id: int, listing_id: int, data: ListingUpdate, session: AsyncSession = Depends(get_session)
+    item_id: int,
+    listing_id: int,
+    data: ListingUpdate,
+    confirm_ebay: bool = False,
+    session: AsyncSession = Depends(get_session),
 ):
     listing = await _get_listing(item_id, listing_id, session)
     if listing.status not in OPEN_LISTING_STATUSES:
@@ -497,7 +513,7 @@ async def update_listing(
         # und kein Check-Termin -- beides beginnt erst mit der Aktivierung.
         listing.current_price = data.current_price
     elif data.current_price is not None:
-        await _push_ebay_price(listing, data.current_price, session)
+        await _push_ebay_price(listing, data.current_price, session, confirm_ebay)
         change = apply_price_change(listing, data.current_price, datetime.now(UTC))
         if change is not None:
             session.add(change)
@@ -508,7 +524,9 @@ async def update_listing(
 
 
 @router.post("/{item_id}/listings/{listing_id}/end", response_model=EndedListingResponse)
-async def end_listing(item_id: int, listing_id: int, session: AsyncSession = Depends(get_session)):
+async def end_listing(
+    item_id: int, listing_id: int, confirm_ebay: bool = False, session: AsyncSession = Depends(get_session)
+):
     """Anzeige geloescht/abgelaufen — Zeile bleibt als Historie (ENDED).
 
     Ein per API eingestelltes Angebot wird auf eBay zurueckgezogen und mit seinen
@@ -519,7 +537,7 @@ async def end_listing(item_id: int, listing_id: int, session: AsyncSession = Dep
     found = ebay_listing.SyncResult()
     if ebay_listing.is_api_listing(listing) and listing.status != ListingStatus.DRAFT.value:
         try:
-            async with ebay_client() as client:
+            async with ebay_client(confirm_ebay) as client:
                 found = await ebay_listing.end_and_sync(session, listing, client)
         except EbayError as exc:
             raise _ebay_http_error(exc) from exc
@@ -573,7 +591,9 @@ async def _get_open_suggestion(item_id: int, listing_id: int, session: AsyncSess
 
 
 @router.post("/{item_id}/listings/{listing_id}/suggestion/accept", response_model=ListingResponse)
-async def accept_suggestion(item_id: int, listing_id: int, session: AsyncSession = Depends(get_session)):
+async def accept_suggestion(
+    item_id: int, listing_id: int, confirm_ebay: bool = False, session: AsyncSession = Depends(get_session)
+):
     """"Uebernommen": Sebastian hat den Preis in der Anzeige selbst geaendert.
     Setzt current_price, schreibt das Price-Change-Event, plant neu."""
     listing = await _get_open_suggestion(item_id, listing_id, session)
@@ -581,7 +601,7 @@ async def accept_suggestion(item_id: int, listing_id: int, session: AsyncSession
     if listing.min_price is not None and new_price < listing.min_price:
         raise HTTPException(status_code=400, detail="Vorschlag liegt unter der Schmerzgrenze")
     old_price = listing.current_price
-    await _push_ebay_price(listing, new_price, session)
+    await _push_ebay_price(listing, new_price, session, confirm_ebay)
     change = apply_price_change(listing, new_price, datetime.now(UTC))
     if change is not None:
         session.add(change)
@@ -678,18 +698,28 @@ async def due_adjustments(session: AsyncSession = Depends(get_session)):
     return build_due_overview(result.scalars().all(), datetime.now(UTC))
 
 
-@router.post("/{item_id}/listings/{listing_id}/ebay/publish", response_model=ListingResponse)
-async def publish_on_ebay(item_id: int, listing_id: int, session: AsyncSession = Depends(get_session)):
+class EbayPublishResponse(ListingResponse):
+    # Nur im Testmodus gesetzt: was an eBay gegangen waere. Der Entwurf bleibt Entwurf.
+    dry_run_payload: dict | None = None
+
+
+@router.post("/{item_id}/listings/{listing_id}/ebay/publish", response_model=EbayPublishResponse)
+async def publish_on_ebay(
+    item_id: int, listing_id: int, confirm_ebay: bool = False, session: AsyncSession = Depends(get_session)
+):
     """eBay-Entwurf ueber die Sell API als Festpreisangebot einstellen.
 
-    Nur auf ausdruecklichen Klick; es gibt keinen automatischen Aufruf. Scheitert
+    Nur auf ausdruecklichen Klick und mit `confirm_ebay=true`; es gibt keinen
+    automatischen Aufruf. Im Testmodus kommen nur die gebauten Daten zurueck. Scheitert
     eBay nach dem Anlegen des Angebots, bleiben SKU und Angebots-ID gespeichert,
     damit der naechste Versuch dasselbe Angebot nimmt."""
     listing = await _get_listing(item_id, listing_id, session)
     item = await _get_item(item_id, session)
     try:
-        async with ebay_client() as client:
+        async with ebay_client(confirm_ebay) as client:
             url = await ebay_listing.publish_listing(listing, item, client, photo_root=PHOTO_STORAGE_ROOT)
+    except EbayDryRunError as exc:
+        return EbayPublishResponse(**to_listing_response(listing).model_dump(), dry_run_payload=exc.payload)
     except EbayError as exc:
         if listing.ebay_sku or listing.ebay_offer_id:
             await session.commit()
@@ -704,15 +734,56 @@ async def publish_on_ebay(item_id: int, listing_id: int, session: AsyncSession =
         via="ebay_api",
         url=url,
     )
-    return to_listing_response(listing)
+    return EbayPublishResponse(**to_listing_response(listing).model_dump())
+
+
+class EbayTrackingRequest(BaseModel):
+    tracking_number: str = Field(min_length=1, max_length=100)
+    carrier: ebay_tracking.Carrier
+    order_id: str | None = Field(default=None, max_length=50)  # noetig bei mehreren Bestellungen
+
+
+class EbayTrackingResponse(BaseModel):
+    status: str  # "uploaded", "already_there" oder "dry_run"
+    order_id: str | None
+    tracking_number: str
+
+
+@router.post("/{item_id}/listings/{listing_id}/ebay/tracking", response_model=EbayTrackingResponse)
+async def send_tracking_to_ebay(
+    item_id: int,
+    listing_id: int,
+    data: EbayTrackingRequest,
+    confirm_ebay: bool = False,
+    session: AsyncSession = Depends(get_session),
+):
+    """Sendungsnummer zur eBay-Bestellung dieses Listings melden. Die App speichert sie nicht."""
+    listing = await _get_listing(item_id, listing_id, session)
+    try:
+        async with ebay_client(confirm_ebay) as client:
+            result = await ebay_tracking.upload_tracking(
+                listing, client, tracking_number=data.tracking_number, carrier=data.carrier, order_id=data.order_id
+            )
+    except EbayDryRunError as exc:
+        return EbayTrackingResponse(
+            status="dry_run", order_id=exc.payload["orderId"], tracking_number=exc.payload["trackingNumber"]
+        )
+    except EbayError as exc:
+        raise _ebay_http_error(exc) from exc
+    return EbayTrackingResponse(
+        status=result.status, order_id=result.order_id, tracking_number=result.tracking_number
+    )
 
 
 class EbayStatusResponse(BaseModel):
     configured: bool
     environment: str
+    dry_run: bool
 
 
 @overview_router.get("/ebay/status", response_model=EbayStatusResponse)
 async def ebay_status():
     """Ob die eBay-Anbindung eingerichtet ist (ohne Secrets preiszugeben)."""
-    return EbayStatusResponse(configured=is_configured(), environment=settings.ebay_environment)
+    return EbayStatusResponse(
+        configured=is_configured(), environment=settings.ebay_environment, dry_run=settings.ebay_dry_run
+    )
