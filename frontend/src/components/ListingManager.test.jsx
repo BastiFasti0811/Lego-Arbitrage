@@ -147,9 +147,22 @@ describe("Schreibzugriffe auf eBay nur mit Bestätigung (#49)", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Testlauf: eBay-Daten erzeugen" }));
 
     expect(await screen.findByRole("status")).toHaveTextContent("nichts an eBay geschickt");
+    expect(api.publishOnEbay).toHaveBeenCalledWith(21, 2, false); // ohne Dialog nie als bestätigt
     expect(screen.getByText(/"LA-P-21-2"/)).toBeInTheDocument();
     expect(screen.queryByText("Auf eBay eingestellt")).toBeNull();
   });
+});
+
+it("holt nach einer Ablehnung den Schalter neu und fragt dann nach (#49)", async () => {
+  const status = { configured: true, environment: "production", dry_run: true };
+  api.listListings.mockResolvedValue([offer({ status: "DRAFT", title: "LEGO 75192", body: "Text" })]);
+  api.ebayStatus.mockResolvedValueOnce(status).mockResolvedValue({ ...status, dry_run: false });
+  api.publishOnEbay.mockRejectedValue(new Error("Einstellen auf eBay braucht deine Bestätigung"));
+  renderManager();
+
+  await userEvent.click(await screen.findByRole("button", { name: "Testlauf: eBay-Daten erzeugen" }));
+
+  expect(await screen.findByRole("button", { name: "Auf eBay einstellen" })).toBeInTheDocument();
 });
 
 describe("Sendungsnummer an eBay (#49)", () => {

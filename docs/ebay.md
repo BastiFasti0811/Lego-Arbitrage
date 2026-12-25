@@ -31,7 +31,7 @@ An eBay geht ein Schreibzugriff nur, wenn beides stimmt. Die Umgebung (`EBAY_ENV
 
 Einstellen, Preis ändern, Beenden, Sendungsnummer und `setup` öffnen im Testmodus keine Verbindung. Richtlinien und Fotos stehen in den Daten deshalb als Platzhalter (`<Foto 01.jpg>`).
 
-Wer den Testmodus wieder einschaltet, beendet vorher die laufenden Angebote. Sonst verkauft eBay weiter, und die App kann sie nicht zurückziehen.
+Wer den Testmodus wieder einschaltet, beendet vorher die laufenden Angebote. Sonst verkauft eBay weiter, und die App kann sie nicht zurückziehen. Auch ein direkt in eBay beendetes Angebot lässt sich im Testmodus nicht als beendet eintragen, weil die App dafür bei eBay nachfragen müsste.
 
 Die Sperre sitzt an einer Stelle: `EbayClient.guard_write` in `app/services/ebay_api.py`. Jeder Aufruf außer GET läuft hindurch; ausgenommen ist nur die OAuth-Anmeldung.
 
@@ -45,7 +45,7 @@ eBay erlaubt 250 Änderungen je Angebot und Kalendertag ([Inventory API](https:/
 
 In der App: „Verkäufe“ → am Posten „Sendungsnummer an eBay melden“ (nur bei Posten, die über die eBay-API verkauft sind). Bei einem Teilverkauf steht dasselbe Formular im Inventar unter „Listings“. Die App sucht die Bestellung über die SKU. Gibt es mehrere, nennt sie die Bestellnummern, und du trägst die richtige ein. Leerzeichen und Bindestriche fallen weg, weil eBay nur Buchstaben und Ziffern annimmt.
 
-Steht an der Bestellung schon eine andere Nummer, ändert die App sie nicht; das geht in eBay. Gespeichert wird die Nummer in der App nicht.
+Steht an der Bestellung schon eine andere Nummer, ändert die App sie nicht; das geht in eBay. Das gilt auch für ein zweites Paket zur selben Bestellung. Hat ein Angebot mehrere Bestellungen, fragt die App immer nach der Bestellnummer, auch wenn die anderen schon versendet sind: So landet eine Nummer nie an der falschen Bestellung. Gespeichert wird die Nummer in der App nicht.
 
 ### Auslöser
 

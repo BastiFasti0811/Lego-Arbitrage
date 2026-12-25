@@ -557,7 +557,9 @@ async def sync_sales(
         if item.status == InventoryStatus.SOLD.value:
             # Anderswo schon verkauft und trotzdem auf eBay bestellt: Sebastian
             # muss mit dem eBay-Kaeufer klaeren (stornieren). Einmal melden.
-            listing.status = ListingStatus.SOLD.value
+            # Sind noch Stuecke uebrig, laeuft das Angebot weiter und muss beendbar bleiben.
+            if only is not None or qty >= (item.quantity or 1):
+                listing.status = ListingStatus.SOLD.value
             key = f"double|{sku}|{','.join(sorted(order_ids[sku]))}"
             if key not in reported:
                 orders_text = ", ".join(sorted(order_ids[sku]))

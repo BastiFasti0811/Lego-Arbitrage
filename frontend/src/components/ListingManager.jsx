@@ -186,9 +186,10 @@ function AutoPostPanel({ item, listing, onDone }) {
 
 function EbayApiPanel({ item, listing, onDone }) {
   const toast = useToast();
+  const queryClient = useQueryClient();
   const { data: status } = useQuery({ queryKey: ["ebay-status"], queryFn: api.ebayStatus, staleTime: 5 * 60 * 1000 });
   const publish = useMutation({
-    mutationFn: () => api.publishOnEbay(item.id, listing.id, true),
+    mutationFn: (confirmed) => api.publishOnEbay(item.id, listing.id, confirmed),
     onSuccess: (result) => {
       if (result.dry_run_payload) {
         toast.info("Testmodus: Daten nur geloggt, nichts an eBay geschickt");
@@ -197,14 +198,20 @@ function EbayApiPanel({ item, listing, onDone }) {
       toast.success("Auf eBay eingestellt");
       onDone();
     },
-    onError: (err) => toast.error(err.message),
+    onError: (err) => {
+      toast.error(err.message);
+      queryClient.invalidateQueries({ queryKey: ["ebay-status"] });
+    },
   });
   if (!status?.configured) return null;
   const sandbox = status.environment !== "production";
   const target = sandbox ? "In der eBay-Sandbox einstellen" : "Auf eBay einstellen";
   const preview = publish.data?.dry_run_payload;
   const handlePublish = () => {
-    if (status.dry_run || confirm(`${target}: „${listing.title}“ für ${formatEuro(listing.current_price)}?`)) publish.mutate();
+    // Ohne Dialog keine Bestätigung: Ist der Testmodus inzwischen aus und dieser Tab
+    // veraltet, lehnt das Backend ab, statt ungefragt einzustellen.
+    if (status.dry_run) publish.mutate(false);
+    else if (confirm(`${target}: „${listing.title}“ für ${formatEuro(listing.current_price)}?`)) publish.mutate(true);
   };
   return (
     <div className="rounded-lg border border-border p-3 space-y-2">

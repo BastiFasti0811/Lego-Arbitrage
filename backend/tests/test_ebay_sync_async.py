@@ -424,8 +424,30 @@ async def test_write_routes_ask_for_confirm_ebay(sessions, fake, http, method, p
     assert fake.calls != []
 
 
-async def test_dry_run_publish_leaves_the_stored_draft_untouched(monkeypatch, sessions, fake, http, tmp_path):
-    monkeypatch.setattr(EbayConfig, "from_settings", lambda: replace(CONFIG, dry_run=True))
+async def test_double_sale_with_pieces_left_keeps_the_offer_endable(sessions, fake, messages, http):
+    """Menge 3 anderswo verkauft, eBay verkauft davon eins: Die uebrigen zwei stehen dort noch zum Kauf."""
+    await _add_item(sessions, quantity=3, status=InventoryStatus.SOLD)
+    fake.orders = [_order(SKU)]
+
+    await ebay_sync._sync_async()
+
+    assert "Doppelt verkauft" in messages[0] and "eBay-Angebot läuft noch" in messages[0]
+    assert [x["status"] for x in await _rows(sessions, Listing)] == [ListingStatus.ACTIVE.value]
+    assert (await http.post(END)).status_code == 200
+    assert fake.withdrawn == ["O1"]
+    assert [x["status"] for x in await _rows(sessions, Listing)] == [ListingStatus.SOLD.value]
+
+
+async def test_publish_without_confirm_ebay_sends_nothing(monkeypatch, sessions, fake, http, tmp_path):
+    await _draft_with_photo(monkeypatch, sessions, tmp_path)
+
+    refused = await http.post("/inventory/1/listings/1/ebay/publish")
+
+    assert (refused.status_code, "Bestätigung" in refused.json()["detail"]) == (409, True)
+    assert fake.calls == []
+
+
+async def _draft_with_photo(monkeypatch, sessions, tmp_path) -> None:
     monkeypatch.setattr(listing_routes, "PHOTO_STORAGE_ROOT", tmp_path)
     (tmp_path / "1").mkdir()
     Image.new("RGB", (40, 30), "red").save(tmp_path / "1" / "p.jpg")
@@ -438,6 +460,11 @@ async def test_dry_run_publish_leaves_the_stored_draft_untouched(monkeypatch, se
         item.condition = "NEW_SEALED"
         session.add(InventoryPhoto(item_id=1, filename="p.jpg", sort_order=0))
         await session.commit()
+
+
+async def test_dry_run_publish_leaves_the_stored_draft_untouched(monkeypatch, sessions, fake, http, tmp_path):
+    monkeypatch.setattr(EbayConfig, "from_settings", lambda: replace(CONFIG, dry_run=True))
+    await _draft_with_photo(monkeypatch, sessions, tmp_path)
     before = await _rows(sessions, Listing)
 
     response = await http.post("/inventory/1/listings/1/ebay/publish")
