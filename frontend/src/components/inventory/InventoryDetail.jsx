@@ -1,3 +1,4 @@
+import OfficialImageButton from "./OfficialImageButton";
 import PhotoPicker from "./PhotoPicker";
 import { EURO, SELL_PLATFORM_QUICK_PICKS } from "./inventoryFormat";
 
@@ -77,6 +78,7 @@ export default function InventoryDetail({
   editRemovedPhotoIds,
   setEditRemovedPhotoIds,
   makePrimaryPhotoMutation,
+  onPhotosChanged,
   editPhotoEntries,
   appendEditPhotos,
   removeLocalPhoto,
@@ -154,6 +156,7 @@ export default function InventoryDetail({
               externalImageUrl={editForm.image_url || ""}
               onExternalImageUrlChange={(value) => setEditForm({ ...editForm, image_url: value })}
               isUpdatingPrimary={makePrimaryPhotoMutation.isPending}
+              officialImageButton={<OfficialImageButton item={editModal} onLoaded={onPhotosChanged} />}
             />
           </div>
           <div className="flex gap-3 mt-4">

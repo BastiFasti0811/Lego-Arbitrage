@@ -51,6 +51,7 @@ from app.services.listing_rules import (
     snooze_suggestion,
     validate_activation,
 )
+from app.services.official_image import sync_image_note
 
 logger = structlog.get_logger()
 router = APIRouter()
@@ -303,6 +304,7 @@ async def refresh_listing_text(item_id: int, listing_id: int, session: AsyncSess
         raise HTTPException(status_code=503, detail=exc.detail) from exc
 
     apply_text(listing, text)
+    sync_image_note(listing, item)
     await session.commit()
     await session.refresh(listing)
     logger.info("listing.text_refreshed", item_id=item_id, listing_id=listing_id, platform=listing.platform)

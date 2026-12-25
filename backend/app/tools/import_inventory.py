@@ -37,6 +37,7 @@ from app.api.routes.inventory import (
     upload_inventory_photos,
 )
 from app.api.routes.listings import ListingCreate, create_listing
+from app.domain.photos import own_photos
 from app.models.base import async_session
 from app.models.inventory import InventoryItem, InventoryItemType
 from app.models.listing import OPEN_LISTING_STATUSES, Listing, ListingPlatform, ListingStatus
@@ -299,7 +300,7 @@ async def run(source: Path, session, *, apply: bool) -> Summary:
             summary.skipped.append(item.key)
 
         stored = await _get_item(item_id, session)
-        if item.photos and not stored.photos:
+        if item.photos and not own_photos(stored):
             await upload_inventory_photos(item_id, _photo_payload(source, item), session)
             summary.photos += len(item.photos)
 

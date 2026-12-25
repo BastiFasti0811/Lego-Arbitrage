@@ -196,6 +196,11 @@ class Settings(BaseSettings):
     inventory_photo_max_dimension: int = 1600
     inventory_photo_jpeg_quality: int = 82
 
+    # ── Katalog (Ticket #53, docs/rebrickable.md) ───────
+    # Key NUR aus backend/.env. Ohne Key antwortet der Mock mit drei Sets und
+    # die App zeigt keinen Knopf fuer das offizielle Bild.
+    rebrickable_api_key: str | None = None
+
     # ── Google-Fotos-Picker (Ticket #42, Anleitung docs/google-fotos-picker.md) ──
     # Client-ID und -Secret legt Sebastian in der Google Cloud Console an; sie
     # stehen nur in backend/.env (0600). Ohne beide bleibt die Funktion aus.
@@ -241,6 +246,7 @@ SECRET_FIELDS = (
     "ebay_client_secret",
     "ebay_refresh_token",
     "anthropic_api_key",
+    "rebrickable_api_key",
     "google_photos_client_secret",
     "smtp_password",
     "dashboard_password",
