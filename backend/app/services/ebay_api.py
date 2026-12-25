@@ -9,9 +9,15 @@ Nur die Aufrufe, die der Verkaufsweg braucht:
 - Inventory API: Artikel, Angebot, Veroeffentlichen, Beenden, Preis aendern,
   Lagerort;
 - Account API: Geschaeftsrichtlinien lesen und einmalig anlegen;
-- Fulfillment API: Bestellungen lesen (Verkaufsabgleich).
+- Fulfillment API: Bestellungen lesen (Verkaufsabgleich), Sendungsnummer melden.
 
 Kein Kaufen, kein Bieten: dafuer gibt es hier bewusst keinen Aufruf.
+
+Schreibsperre (#49): Jeder Aufruf ausser GET geht durch `EbayClient.guard_write`.
+Er verlaesst die App nur, wenn `EBAY_DRY_RUN=false` ist UND der Aufrufer die
+Aktion bestaetigt hat (`EbayClient(..., confirmed=True)`). Die Umgebung
+(sandbox/production) spielt dafuer keine Rolle. Ausgenommen ist nur die
+OAuth-Anmeldung: sie aendert nichts am eBay-Konto.
 
 Zugangsdaten kommen nur aus der Umgebung (`backend/.env`, siehe docs/ebay.md).
 Tokens werden nie geloggt; `app.logging_setup` schwaerzt sie zusaetzlich.
@@ -83,6 +89,21 @@ class EbayNotConfiguredError(EbayError):
     pass
 
 
+class EbayDryRunError(EbayError):
+    """Testmodus: Die Daten sind gebaut und geloggt, nichts ging an eBay. Wer sie
+    faengt, darf in der App nichts als erledigt markieren."""
+
+    def __init__(self, action: str, payload: object):
+        super().__init__(
+            f"Testmodus (EBAY_DRY_RUN=true): {action} nur geloggt, nichts an eBay geschickt und nichts geändert"
+        )
+        self.payload = payload
+
+
+class EbayConfirmationError(EbayError):
+    """Schreibzugriff ohne Bestaetigung. Nichts ging raus."""
+
+
 class EbayInputError(EbayError):
     """Der Entwurf taugt noch nicht fuer eBay (kein Foto, kein Preis, ...). Nichts ging raus."""
 
@@ -95,6 +116,7 @@ class EbayConfig:
     runame: str | None
     refresh_token: str | None
     marketplace_id: str
+    dry_run: bool = True
 
     @property
     def endpoints(self) -> EbayEndpoints:
@@ -121,6 +143,7 @@ class EbayConfig:
             runame=(settings.ebay_runame or "").strip() or None,
             refresh_token=(settings.ebay_refresh_token or "").strip() or None,
             marketplace_id=settings.ebay_marketplace_id,
+            dry_run=settings.ebay_dry_run,
         )
 
 
@@ -212,10 +235,14 @@ def _error_detail(response: httpx.Response) -> tuple[str, tuple[int, ...]]:
 class EbayClient:
     """Ein Client je Vorgang; `async with EbayClient(...) as ebay:`.
 
-    `transport` ist fuer Tests (httpx.MockTransport)."""
+    `confirmed` heisst: Sebastian hat genau diese Aktion bestaetigt (Dialog in der
+    App, `--confirm` im Befehl). `transport` ist fuer Tests (httpx.MockTransport)."""
 
-    def __init__(self, config: EbayConfig, *, transport: httpx.AsyncBaseTransport | None = None):
+    def __init__(
+        self, config: EbayConfig, *, confirmed: bool = False, transport: httpx.AsyncBaseTransport | None = None
+    ):
         self.config = config
+        self.confirmed = confirmed
         self._http = httpx.AsyncClient(timeout=TIMEOUT, transport=transport)
 
     async def __aenter__(self) -> EbayClient:
@@ -223,6 +250,21 @@ class EbayClient:
 
     async def __aexit__(self, *_exc) -> None:
         await self._http.aclose()
+
+    # Schreibsperre --------------------------------------------------
+
+    def require_confirmation(self, action: str) -> None:
+        if not self.config.dry_run and not self.confirmed:
+            logger.warning("ebay.unconfirmed", action=action, environment=self.config.environment)
+            raise EbayConfirmationError(f"{action} auf eBay braucht deine Bestätigung — nichts geschickt")
+
+    def guard_write(self, action: str, payload: object) -> None:
+        """Vor jedem Schreibzugriff. `_request` ruft das immer auf; Ablaeufe, die
+        vorher lesen, rufen es selbst zuerst auf, damit der Testmodus ohne Netz bleibt."""
+        if self.config.dry_run:
+            logger.info("ebay.dry_run", action=action, environment=self.config.environment, payload=payload)
+            raise EbayDryRunError(action, payload)
+        self.require_confirmation(action)
 
     # OAuth ---------------------------------------------------------
 
@@ -241,6 +283,7 @@ class EbayClient:
         if response.status_code != 200:
             detail, ids = _error_detail(response)
             raise EbayError(detail, status=response.status_code, error_ids=ids)
+        logger.info("ebay.token", grant_type=form["grant_type"], environment=self.config.environment)
         return response.json()
 
     async def exchange_code(self, code: str) -> dict:
@@ -279,7 +322,11 @@ class EbayClient:
         files: dict | None = None,
         content_language: bool = False,
         allow_404: bool = False,
+        action: str | None = None,
     ) -> httpx.Response | None:
+        """`action` benennt einen Schreibzugriff fuer Meldungen und Log."""
+        if method != "GET":
+            self.guard_write(action or f"{method} {path}", json)
         headers = {"Authorization": f"Bearer {await self.access_token()}", "Accept": "application/json"}
         if content_language:
             headers["Content-Language"] = CONTENT_LANGUAGE
@@ -293,6 +340,9 @@ class EbayClient:
             raise EbayError(
                 f"eBay nicht erreichbar ({type(exc).__name__}) — Ergebnis unklar, bitte erneut versuchen"
             ) from exc
+        logger.info(
+            "ebay.call", method=method, path=path, status=response.status_code, environment=self.config.environment
+        )
         if allow_404 and response.status_code == 404:
             return None
         if response.status_code >= 400:
@@ -383,7 +433,9 @@ class EbayClient:
                 }
             ]
         }
-        response = await self._request("POST", "/sell/inventory/v1/bulk_update_price_quantity", json=body)
+        response = await self._request(
+            "POST", "/sell/inventory/v1/bulk_update_price_quantity", json=body, action="Preisänderung"
+        )
         for entry in response.json().get("responses") or []:
             if int(entry.get("statusCode", 200)) >= 400:
                 errors = entry.get("errors") or []
@@ -437,6 +489,26 @@ class EbayClient:
             if not payload.get("next") or not batch:
                 break
         return orders
+
+    async def get_order(self, order_id: str) -> dict | None:
+        response = await self._request(
+            "GET", f"/sell/fulfillment/v1/order/{quote(order_id, safe='')}", allow_404=True
+        )
+        return None if response is None else response.json()
+
+    async def shipping_fulfillments(self, order_id: str) -> list[dict]:
+        response = await self._request(
+            "GET", f"/sell/fulfillment/v1/order/{quote(order_id, safe='')}/shipping_fulfillment"
+        )
+        return response.json().get("fulfillments") or []
+
+    async def create_shipping_fulfillment(self, order_id: str, body: dict) -> None:
+        await self._request(
+            "POST",
+            f"/sell/fulfillment/v1/order/{quote(order_id, safe='')}/shipping_fulfillment",
+            json=body,
+            action="Sendungsnummer",
+        )
 
     def item_url(self, listing_id: str) -> str:
         return self.config.endpoints.item_url.format(id=listing_id)

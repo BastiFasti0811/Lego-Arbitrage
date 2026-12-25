@@ -1,7 +1,8 @@
 """eBay-Verkaufsabgleich (Celery Beat, alle 30 Minuten).
 
 Planung und Regeln in `app.services.ebay_listing.sync_sales`; hier nur Laden,
-Speichern, Melden. Ohne eingerichtete eBay-Anbindung tut der Task nichts.
+Speichern, Melden. Der Abgleich liest bei eBay nur und laeuft deshalb auch im
+Testmodus. Ohne eingerichtete eBay-Anbindung tut der Task nichts.
 """
 
 import structlog
@@ -61,7 +62,6 @@ async def _sync_async() -> dict:
         "sold": len(result.sold),
         "partial": len(result.partial),
         "after_end": len(result.after_end),
-        "withdrawn": result.withdrawn,
-        "errors": len(result.errors),
+        "still_running": len(result.still_running),
         "notified": sent,
     }

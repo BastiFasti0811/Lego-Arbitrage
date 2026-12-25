@@ -11,6 +11,7 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../api/client";
+import EbayTracking from "../components/EbayTracking";
 import StatCard from "../components/StatCard";
 
 const EURO = "\u20ac";
@@ -164,7 +165,7 @@ export default function History() {
         </div>
         <div className="divide-y divide-border">
           {items.map((item) => (
-            <div key={item.id} className="p-4 flex items-center justify-between gap-4">
+            <div key={item.id} className="p-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-lego-yellow font-[family-name:var(--font-mono)] text-sm font-semibold">
@@ -190,6 +191,11 @@ export default function History() {
                   <span className="text-xs ml-1">({(item.realized_roi_percent || 0).toFixed(1)}%)</span>
                 </div>
               </div>
+              {item.ebay_tracking_listing_id && (
+                <div className="basis-full max-w-lg">
+                  <EbayTracking itemId={item.id} listingId={item.ebay_tracking_listing_id} />
+                </div>
+              )}
             </div>
           ))}
         </div>

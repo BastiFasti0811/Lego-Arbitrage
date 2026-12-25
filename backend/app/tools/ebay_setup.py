@@ -5,10 +5,15 @@
                                                         # Weiterleitungsadresse einfuegen (stdin),
                                                         # Refresh-Token landet in der .env
     python -m app.tools.ebay_setup status               # Zugang, Richtlinien, Lagerort pruefen
-    python -m app.tools.ebay_setup setup                # Richtlinien + Lagerort einmalig anlegen
-    python -m app.tools.ebay_setup publish <listing_id> # eBay-Entwurf einstellen
-    python -m app.tools.ebay_setup end <listing_id>     # Angebot beenden
-    python -m app.tools.ebay_setup sync                 # Verkaufsabgleich sofort
+    python -m app.tools.ebay_setup setup --confirm      # Richtlinien + Lagerort einmalig anlegen
+    python -m app.tools.ebay_setup publish <listing_id> --confirm   # eBay-Entwurf einstellen
+    python -m app.tools.ebay_setup end <listing_id> --confirm       # Angebot beenden
+    python -m app.tools.ebay_setup tracking <listing_id> <nummer> --carrier DHL --confirm
+                                                        # Sendungsnummer zur Bestellung melden
+    python -m app.tools.ebay_setup sync                 # Verkaufsabgleich sofort (liest nur)
+
+Mit EBAY_DRY_RUN=true (Standard) zeigen setup, publish, end und tracking nur die
+Daten, ohne Netz. Mit EBAY_DRY_RUN=false brauchen sie `--confirm`.
 
 Gibt nie ein Token oder Secret aus. Der Refresh-Token geht direkt in die
 angegebene .env-Datei (Rechte 0600), nicht auf den Bildschirm.
@@ -19,17 +24,26 @@ from __future__ import annotations
 import argparse
 import asyncio
 import getpass
+import json
 import os
 import secrets
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import get_args
 
 from sqlalchemy import select
 
 from app.config import settings
-from app.services import ebay_listing
-from app.services.ebay_api import EbayClient, EbayConfig, EbayError, consent_url, extract_auth_code
+from app.services import ebay_listing, ebay_tracking
+from app.services.ebay_api import (
+    EbayClient,
+    EbayConfig,
+    EbayDryRunError,
+    EbayError,
+    consent_url,
+    extract_auth_code,
+)
 
 CATEGORY_TYPES = [{"name": "ALL_EXCLUDING_MOTORS_VEHICLES"}]
 
@@ -129,6 +143,10 @@ POLICY_BODIES = {"fulfillment": fulfillment_policy_body, "payment": payment_poli
 async def ensure_setup(client: EbayClient, out=print) -> None:
     """Idempotent: Geschaeftsrichtlinien einschalten, Richtlinien und Lagerort
     anlegen, wenn es sie (unter dem Namen) noch nicht gibt."""
+    if client.config.dry_run:
+        policies = {kind: body() for kind, body in POLICY_BODIES.items()}
+        client.guard_write("Einrichtung", {"policies": policies, "location": location_body()})
+    client.require_confirmation("Einrichtung")
     programs = await client.opted_in_programs()
     if "SELLING_POLICY_MANAGEMENT" not in programs:
         await client.opt_in_business_policies()
@@ -149,6 +167,7 @@ async def ensure_setup(client: EbayClient, out=print) -> None:
 
 async def status(client: EbayClient, out=print) -> bool:
     out(f"Umgebung: {client.config.environment}, Marktplatz: {client.config.marketplace_id}")
+    out(f"Schreibzugriffe: {'aus (EBAY_DRY_RUN=true)' if client.config.dry_run else 'an, je Aktion mit Bestätigung'}")
     await client.access_token()
     out("Zugang: ok (Access-Token aus Refresh-Token geholt)")
     ok = True
@@ -166,23 +185,34 @@ async def status(client: EbayClient, out=print) -> bool:
     return ok
 
 
-async def _with_listing(listing_id: int, action: str) -> str:
+async def _with_listing(args) -> str:
     from app.api.routes.listings import PHOTO_STORAGE_ROOT
     from app.models.base import async_session
     from app.models.inventory import InventoryItem
     from app.models.listing import Listing
     from app.tasks.ebay_sync import report
 
+    listing_id, action = args.listing_id, args.command
     found = ebay_listing.SyncResult()
     async with async_session() as session:
         listing = (await session.execute(select(Listing).where(Listing.id == listing_id))).scalar_one_or_none()
         if listing is None:
             raise EbayError(f"Listing {listing_id} nicht gefunden")
         item = (await session.execute(select(InventoryItem).where(InventoryItem.id == listing.item_id))).scalar_one()
-        async with EbayClient(EbayConfig.from_settings()) as client:
+        async with EbayClient(EbayConfig.from_settings(), confirmed=args.confirm) as client:
             try:
                 if action == "publish":
                     result = await ebay_listing.publish_listing(listing, item, client, photo_root=PHOTO_STORAGE_ROOT)
+                elif action == "tracking":
+                    sent = await ebay_tracking.upload_tracking(
+                        listing,
+                        client,
+                        tracking_number=args.tracking_number,
+                        carrier=args.carrier,
+                        order_id=args.order_id,
+                    )
+                    done = "gemeldet" if sent.status == "uploaded" else "war schon gemeldet"
+                    result = f"Sendungsnummer {sent.tracking_number} zu Bestellung {sent.order_id} {done}"
                 else:
                     found = await ebay_listing.end_and_sync(session, listing, client)
                     result = f"Listing {listing_id} beendet"
@@ -218,13 +248,13 @@ async def _run(args) -> int:
         print("Danach die Container neu starten, damit sie ihn lesen.")
         return 0
     if args.command in ("status", "setup"):
-        async with EbayClient(EbayConfig.from_settings()) as client:
+        async with EbayClient(EbayConfig.from_settings(), confirmed=getattr(args, "confirm", False)) as client:
             if args.command == "setup":
                 await ensure_setup(client)
                 return 0
             return 0 if await status(client) else 1
-    if args.command in ("publish", "end"):
-        print(await _with_listing(args.listing_id, args.command))
+    if args.command in ("publish", "end", "tracking"):
+        print(await _with_listing(args))
         return 0
     if args.command == "sync":
         print(await _sync())
@@ -232,20 +262,36 @@ async def _run(args) -> int:
     return 2
 
 
-def main(argv: list[str] | None = None) -> int:
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m app.tools.ebay_setup")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("consent-url")
     exchange = sub.add_parser("exchange")
     exchange.add_argument("--env-file", required=True)
     sub.add_parser("status")
-    sub.add_parser("setup")
-    for name in ("publish", "end"):
-        sub.add_parser(name).add_argument("listing_id", type=int)
+    writing = [sub.add_parser("setup")]
+    for name in ("publish", "end", "tracking"):
+        command = sub.add_parser(name)
+        command.add_argument("listing_id", type=int)
+        writing.append(command)
+    tracking = writing[-1]
+    tracking.add_argument("tracking_number")
+    tracking.add_argument("--carrier", required=True, choices=get_args(ebay_tracking.Carrier))
+    tracking.add_argument("--order-id", help="nötig, wenn es zum Angebot mehrere Bestellungen gibt")
+    for command in writing:
+        command.add_argument("--confirm", action="store_true", help="Schreibzugriff auf eBay bestätigen")
     sub.add_parser("sync")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
     try:
         return asyncio.run(_run(args))
+    except EbayDryRunError as exc:
+        print(exc.detail)
+        print(json.dumps(exc.payload, ensure_ascii=False, indent=2))
+        return 0
     except EbayError as exc:
         print(f"Fehler: {exc.detail}", file=sys.stderr)
         return 1
