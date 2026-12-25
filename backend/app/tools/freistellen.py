@@ -35,8 +35,10 @@ die Pruefung ab.
 
 Namen: Gibt es im Ordner Fotos mit gleichem Stamm (`a.jpg` und `a.png`), steht die
 Endung im Ausgabenamen (`a_jpg_frei.png`, `a_png_frei.png`), damit keine Kopie die
-andere ueberschreibt. Bleiben trotzdem zwei Fotos mit demselben Ausgabenamen, bricht
-der Lauf vor dem ersten Foto ab.
+andere ueberschreibt. Dasselbe gilt fuer Fotos, deren Stamm selbst auf eine Endung
+endet (`a_jpg.png` -> `a_jpg_png_frei.png`): Sonst hielte das Tool eine alte Kopie von
+`a.jpg` fuer die fertige Fassung (Ticket #58). Bleiben trotzdem zwei Fotos mit
+demselben Ausgabenamen, bricht der Lauf vor dem ersten Foto ab.
 
 Grenze: Bei Fensterkartons (Figur hinter Klarsichtfolie) stellen alle getesteten
 Modelle nur die Figur frei und verwerfen den Karton. Das Tool warnt deshalb, wenn
@@ -85,6 +87,8 @@ MODEL_RAM_GIB = {
 # Bleibt fuer Prod-Container und System frei.
 RAM_RESERVE_GIB = 1.5
 _GIB = 1024**3
+# Stamm, der wie ein Ausgabename mit Endung aussieht (a_jpg.png neben a_jpg_frei.png).
+_STEM_WITH_SUFFIX = re.compile(r"_(jpg|jpeg|png|webp)$", re.IGNORECASE)
 _EAN = re.compile(r"(^|[^a-z0-9])ean([^a-z0-9]|$)", re.IGNORECASE)
 
 # Bild rein, RGBA-Bild mit Alphamaske raus.
@@ -130,8 +134,9 @@ def _has_namesake(photo: Path) -> bool:
 
 def output_paths(photo: Path) -> tuple[Path, Path]:
     base = photo.stem
-    if _has_namesake(photo):
-        # a.jpg + a.png ergaeben sonst beide a_frei.png / a_weiss.jpg
+    if _has_namesake(photo) or _STEM_WITH_SUFFIX.search(photo.stem):
+        # a.jpg + a.png ergaeben sonst beide a_frei.png / a_weiss.jpg; a_jpg.png traefe
+        # auf a_jpg_frei.png, auch wenn das nur noch die alte Kopie von a.jpg ist.
         base = f"{photo.stem}_{photo.suffix.lstrip('.')}"
     return (
         photo.with_name(f"{base}{CUT_SUFFIX}.png"),
@@ -176,10 +181,18 @@ def memory_problem(model: str, available: int | None) -> str | None:
     )
 
 
+def model_problem(model: str) -> str | None:
+    """Fehlermeldung, wenn das Modell nicht auf der Positivliste steht, sonst None."""
+    if model in LOCAL_MODELS:
+        return None
+    return f"{model} ist nicht freigegeben, erlaubt: {sorted(LOCAL_MODELS)}"
+
+
 def rembg_remover(model: str = MODEL) -> Remover:
     """rembg erst hier importieren: Tests und das API-Image brauchen es nicht."""
-    if model not in LOCAL_MODELS:
-        raise ValueError(f"{model} ist nicht freigegeben, erlaubt: {sorted(LOCAL_MODELS)}")
+    blocked = model_problem(model)
+    if blocked:
+        raise ValueError(blocked)
     import onnxruntime
     from rembg import new_session, remove
 
@@ -320,6 +333,11 @@ def main() -> None:
         "--ohne-ram-pruefung", action="store_true", help="nicht vorher pruefen, ob der Arbeitsspeicher reicht"
     )
     args = parser.parse_args()
+
+    # Vor der RAM-Pruefung: sonst raet deren Meldung zu mehr Speicher fuer ein gesperrtes Modell.
+    blocked = model_problem(args.modell)
+    if blocked:
+        parser.error(blocked)
 
     manifest_path = args.directory / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else None
