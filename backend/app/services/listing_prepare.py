@@ -6,8 +6,8 @@ legt `prepare_listing_draft` immer eine DRAFT-Zeile an (oder nimmt die schon
 vorhandene) und traegt Text und Preisvorschlag ein. Die feste Vorlage lebt nur
 noch als Rueckfall, wenn die KI ausfaellt — dann mit sichtbarer Warnung.
 
-Hier wird nichts eingestellt, nur vorbereitet. Das Einstellen per Browser
-(Nachtrag ADR 0002, nur Kleinanzeigen) laeuft ueber `app/services/ka_posting.py`.
+Hier wird nichts eingestellt, nur vorbereitet. Kleinanzeigen stellt ein Mensch
+mit dem Uebergabepaket ein (ADR 0002, `app/services/ka_handover.py`).
 Kein Import aus den Routen-Modulen, sonst Zirkularimport.
 """
 
@@ -292,8 +292,8 @@ def activate_draft(
 ) -> None:
     """Entwurf -> aktiv, sobald die Anzeige steht. Committet nicht.
 
-    Gemeinsamer Weg fuer "Adresse einfuegen" in der App und fuer den
-    Einstell-Agenten: Preis kommt vom Entwurf (ausser er wird mitgegeben),
+    Gemeinsamer Weg fuer "Adresse einfuegen" in der App und fuer das Einstellen
+    ueber die eBay-API: Preis kommt vom Entwurf (ausser er wird mitgegeben),
     Datum ist heute, Schmerzgrenze 70 %."""
     if listing.status != ListingStatus.DRAFT.value:
         raise ListingPrepareError("Nur ein Entwurf laesst sich aktiv schalten")

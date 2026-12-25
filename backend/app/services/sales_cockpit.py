@@ -4,10 +4,12 @@ Der Engpass fuers Ziel 30/49 sind Fotos und das Einstellen, nicht die Texte
 (Plan KW 45). Dieses Modul liefert dem Inventar-Kopf die Zahlen dazu:
 
 - Lego-Posten im Bestand ohne Foto (hochgeladene Fotos; ein externer Foto-Link
-  zaehlt nicht, eingestellt wird nur mit Foto, siehe ka_posting);
+  zaehlt nicht, eingestellt wird nur mit Foto);
 - Entwuerfe bereit zum Einstellen: Posten im Bestand ohne laufende Anzeige mit
   einem DRAFT-Listing mit Preis und mindestens einem Foto (alle Warengruppen);
-- Einstell-Auftraege heute (Berliner Kalendertag) gegen das Tageslimit;
+- Aufgaben "Anzeige einstellen": jeder Kleinanzeigen-Entwurf ohne laufende
+  Anzeige, mit dem, was noch fehlt. Abgeleitet, keine eigene Tabelle: erledigt
+  ist die Aufgabe, sobald die Anzeigen-URL eingetragen ist (ADR 0002);
 - die naechsten Kandidaten fuer "Inserat vorbereiten": Lego mit Foto, ohne
   offenes Listing, hoechster Preisvorschlag zuerst.
 
@@ -16,16 +18,14 @@ Die Regeln fuer "bereit" und "ohne Foto" spiegelt das Frontend in
 """
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.photos import own_photos
 from app.models.inventory import InventoryItem, InventoryItemType, InventoryStatus
-from app.models.listing import OPEN_LISTING_STATUSES, ListingStatus
-from app.models.listing_posting_job import ListingPostingJob, PostingJobStatus
-from app.services.ka_posting import MAX_NEW_ADS_PER_DAY, as_utc, berlin_day_start, pacing_block
+from app.models.listing import OPEN_LISTING_STATUSES, ListingPlatform, ListingStatus
+from app.services.ka_handover import missing_parts
 from app.services.listing_prepare import draft_price
 
 CANDIDATE_COUNT = 3
@@ -99,38 +99,32 @@ def pick_candidates(items, limit: int = CANDIDATE_COUNT) -> list[Candidate]:
 
 
 @dataclass
-class PostingToday:
-    posted: int  # heute online gegangen (ohne Testlaeufe)
-    started: int  # echte Versuche seit Mitternacht, zaehlen gegen das Tageslimit
-    max_per_day: int
-    waiting_approval: int  # REQUESTED, egal von wann: wartet auf Sebastian
-    queued: int  # APPROVED oder IN_PROGRESS
-    failed: int  # heute fehlgeschlagen (ohne Testlaeufe)
-    block: str | None  # warum gerade nichts startet (Tageslimit, Abstand)
+class PostingTask:
+    """Aufgabe "Anzeige einstellen" fuer einen Menschen."""
+
+    listing_id: int
+    item_id: int
+    title: str
+    price: float | None
+    missing: list[str]  # leer = einstellbereit
 
 
-def count_posting_today(jobs, now: datetime) -> PostingToday:
-    """`jobs`: Zeilen mit status, dry_run, started_at, finished_at."""
-    day_start = berlin_day_start(now)
-
-    def today(moment) -> bool:
-        return moment is not None and as_utc(moment) >= day_start
-
-    real = [job for job in jobs if not job.dry_run]
-    starts = [as_utc(job.started_at) for job in real if today(job.started_at)]
-    return PostingToday(
-        posted=sum(1 for job in real if job.status == PostingJobStatus.POSTED.value and today(job.finished_at)),
-        started=len(starts),
-        max_per_day=MAX_NEW_ADS_PER_DAY,
-        waiting_approval=sum(1 for job in jobs if job.status == PostingJobStatus.REQUESTED.value),
-        queued=sum(
-            1
-            for job in jobs
-            if job.status in (PostingJobStatus.APPROVED.value, PostingJobStatus.IN_PROGRESS.value)
-        ),
-        failed=sum(1 for job in real if job.status == PostingJobStatus.FAILED.value and today(job.finished_at)),
-        block=pacing_block(starts, now),
-    )
+def posting_tasks(items) -> list[PostingTask]:
+    """Einstellbereite zuerst, darin der hoechste Preis."""
+    tasks = [
+        PostingTask(
+            listing_id=listing.id,
+            item_id=item.id,
+            title=listing.title or item.set_name,
+            price=listing.current_price,
+            missing=missing_parts(listing, item),
+        )
+        for item in items
+        if item.status == InventoryStatus.HOLDING.value and not is_running(item)
+        for listing in item.listings
+        if listing.platform == ListingPlatform.KLEINANZEIGEN.value and listing.status == ListingStatus.DRAFT.value
+    ]
+    return sorted(tasks, key=lambda t: (bool(t.missing), -(t.price or 0), t.listing_id))
 
 
 @dataclass
@@ -138,18 +132,18 @@ class SalesCockpit:
     lego_holding: int
     lego_without_photo: int
     drafts_ready: int
-    posting_today: PostingToday
+    posting_tasks: list[PostingTask]
     candidates: list[Candidate]
 
 
-def build_cockpit(items, jobs, now: datetime) -> SalesCockpit:
+def build_cockpit(items) -> SalesCockpit:
     holding = [item for item in items if item.status == InventoryStatus.HOLDING.value]
     lego = [item for item in holding if item.item_type == InventoryItemType.LEGO.value]
     return SalesCockpit(
         lego_holding=len(lego),
         lego_without_photo=sum(1 for item in lego if not has_photo(item)),
         drafts_ready=sum(1 for item in holding if is_ready_to_post(item)),
-        posting_today=count_posting_today(jobs, now),
+        posting_tasks=posting_tasks(holding),
         candidates=pick_candidates(holding),
     )
 
@@ -157,27 +151,8 @@ def build_cockpit(items, jobs, now: datetime) -> SalesCockpit:
 # ── Laden ───────────────────────────────────────────────────────────
 
 
-def posting_jobs_query(since: datetime):
-    """Heute angefasste Auftraege plus alle offenen (ein REQUESTED von gestern wartet weiter)."""
-    return select(
-        ListingPostingJob.status,
-        ListingPostingJob.dry_run,
-        ListingPostingJob.started_at,
-        ListingPostingJob.finished_at,
-    ).where(
-        (ListingPostingJob.requested_at >= since)
-        | (ListingPostingJob.started_at >= since)
-        | (ListingPostingJob.finished_at >= since)
-        | ListingPostingJob.status.in_(
-            (PostingJobStatus.REQUESTED.value, PostingJobStatus.APPROVED.value, PostingJobStatus.IN_PROGRESS.value)
-        )
-    )
-
-
-async def load_cockpit(session: AsyncSession, now: datetime | None = None) -> SalesCockpit:
-    now = now or datetime.now(UTC)
+async def load_cockpit(session: AsyncSession) -> SalesCockpit:
     items = (
         await session.execute(select(InventoryItem).where(InventoryItem.status == InventoryStatus.HOLDING.value))
     ).scalars().all()
-    jobs = (await session.execute(posting_jobs_query(berlin_day_start(now)))).all()
-    return build_cockpit(list(items), list(jobs), now)
+    return build_cockpit(list(items))

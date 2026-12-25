@@ -53,7 +53,7 @@ def split_image_note(body: str) -> tuple[str, str]:
 def _make_room(text: str, note: str) -> str:
     """Text am Ende kuerzen, wenn erst der Hinweis ihn ueber die Kleinanzeigen-Grenze hebt.
 
-    Ein schon ohne Hinweis zu langer Text bleibt: den lehnt der Einstell-Auftrag mit Meldung ab."""
+    Ein schon ohne Hinweis zu langer Text bleibt: den meldet das Uebergabepaket als Luecke."""
     room = KA_BODY_MAX - len(note)
     if len(text) <= room or len(text) > KA_BODY_MAX:
         return text

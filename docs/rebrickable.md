@@ -1,6 +1,6 @@
 # Rebrickable: Katalogdaten und offizielles Set-Bild
 
-Ticket #53. Code: `backend/app/services/catalog.py` (Adapter), `backend/app/services/official_image.py` (Bild und Hinweis), `backend/app/domain/photos.py` (Regeln), `backend/app/imaging.py` (1:1-Pipeline). Begriffe: „Offizielles Bild“ und „Katalog“ in [CONTEXT.md](../CONTEXT.md).
+Ticket #53. Code: `backend/app/services/catalog.py` (Adapter), `backend/app/services/official_image.py` (Bild und Hinweis), `backend/app/domain/photos.py` (Regeln), `backend/app/imaging.py` (1:1-Pipeline). Für Kleinanzeigen-Übergabepaket und eBay wendet `backend/app/services/listing_photos.py` die Bildregeln an. Begriffe: „Offizielles Bild“ und „Katalog“ in [CONTEXT.md](../CONTEXT.md).
 
 ## Einrichten
 

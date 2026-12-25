@@ -16,6 +16,7 @@ export default function InventoryHeader({
   onShowWithoutPhoto,
   onShowReady,
   onPrepareCandidate,
+  onOpenTask,
   preparingId,
 }) {
   return (
@@ -63,6 +64,7 @@ export default function InventoryHeader({
         onShowWithoutPhoto={onShowWithoutPhoto}
         onShowReady={onShowReady}
         onPrepare={onPrepareCandidate}
+        onOpenTask={onOpenTask}
         preparingId={preparingId}
       />
 
