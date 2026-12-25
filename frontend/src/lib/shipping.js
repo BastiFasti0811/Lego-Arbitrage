@@ -28,10 +28,12 @@ export const tariffKey = (tariff) =>
   [tariff.carrier, tariff.name, tariff.delivery, tariff.valid_from].join("|");
 
 // Spiegelt default_min_price im Backend: 70 % vom Preis plus Versand, hoechstens der Preis.
+// Das Backend rundet dezimal kaufmaennisch; der Zuschlag hebt Float-Werte wie 1410,4999… auf die
+// halbe Cent-Grenze, sonst fehlt dort 1 Cent.
 export function suggestedMinPrice(price, shippingCost) {
   const value = Number(price);
   if (!(value > 0)) return null;
-  return Math.round(Math.min(value * 0.7 + (shippingCost ?? 0), value) * 100) / 100;
+  return Math.round(Math.min(value * 0.7 + (shippingCost ?? 0), value) * 100 + 1e-7) / 100;
 }
 
 export function useItemShipping(itemId, value) {

@@ -38,4 +38,8 @@ it("rechnet die Schmerzgrenze wie das Backend", () => {
   expect(suggestedMinPrice("100", null)).toBe(70);
   expect(suggestedMinPrice("15", 6.19)).toBe(15);
   expect(suggestedMinPrice("", 6.19)).toBeNull();
+  // Halbe Cents: dieselben Werte wie in backend/tests/test_shipping.py.
+  expect(suggestedMinPrice("20.15", null)).toBe(14.11);
+  expect(suggestedMinPrice("20.15", 4.59)).toBe(18.7);
+  expect(suggestedMinPrice("9.95", null)).toBe(6.97);
 });

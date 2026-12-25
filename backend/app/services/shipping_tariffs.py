@@ -1,7 +1,7 @@
 """Preistabelle DHL, Hermes, DPD, GLS (#52): Vorgabe und bearbeiteter Stand.
 
 Alle Preise am 25.12.2026 von den Anbieterseiten abgelesen: Inland, Privatkunde,
-online bezahlt, Abgabe im Shop (keine Abholung). Einzelheiten und Annahmen:
+online bezahlt, Abgabe im Shop (keine Abholung, Ausnahme: Hermes XL). Einzelheiten und Annahmen:
 docs/versand.md. Geaendert wird die Tabelle in der App unter „Versand“, ohne
 Deploy; der bearbeitete Stand liegt als JSON in `app_settings` und ersetzt die
 Vorgabe hier vollstaendig.
@@ -84,7 +84,7 @@ def _gls(name: str, delivery: Delivery, price: float, size_sum: float | None) ->
         carrier=Carrier.GLS, name=name, delivery=delivery, price_eur=price, max_weight_kg=40, max_length_cm=200,
         max_width_cm=80, max_height_cm=60, max_girth_cm=300, max_longest_plus_shortest_cm=size_sum,
         tracked=True, liability_eur=750, valid_from=CHECKED_ON, source_url=GLS_URL, checked_on=CHECKED_ON,
-        note=_START_UNKNOWN,
+        note=f"Haftung 750 € laut GLS-Versandleitfaden für Privatversender (Stand 01/2025). {_START_UNKNOWN}",
     )
 
 
@@ -114,7 +114,8 @@ DEFAULT_TARIFFS: tuple[Tariff, ...] = (
     _hermes("S-Paket", _HOME, 5.79, 50),
     _hermes("M-Paket", _HOME, 6.99, 80),
     _hermes("L-Paket", _HOME, 10.99, 120),
-    _hermes("XL-Paket", _HOME, 28.99, 150, weight=31.5, note="Sperrgutzuschlag inklusive."),
+    _hermes("XL-Paket", _HOME, 28.99, 150, weight=31.5,
+            note="Nur mit Abholung, im Preis enthalten. Sperrgutzuschlag inklusive."),
     _hermes("Päckchen", _SHOP, 3.99, 37, liability=50),
     _hermes("S-Paket", _SHOP, 4.89, 50),
     _hermes("M-Paket", _SHOP, 5.90, 80),

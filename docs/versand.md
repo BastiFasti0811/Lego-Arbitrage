@@ -14,7 +14,7 @@ Der bearbeitete Stand liegt als JSON in `app_settings` (`shipping_tariffs`) und 
 
 ## Quellen, abgelesen am 25.12.2026
 
-Inland, Privatkunde, online bezahlt, Abgabe im Shop. Abholung, Inselzuschläge und Sperrgut fehlen.
+Inland, Privatkunde, online bezahlt, Abgabe im Shop. Abholung, Inselzuschläge und Sperrgut fehlen. Ausnahme: Das Hermes XL-Paket (28,99 €) gibt es nur mit Abholung, sie ist wie der Sperrgutzuschlag im Preis enthalten.
 
 | Anbieter | Gültig | Quelle |
 |---|---|---|
@@ -22,9 +22,11 @@ Inland, Privatkunde, online bezahlt, Abgabe im Shop. Abholung, Inselzuschläge u
 | DHL 2027 | ab 01.01.2027 | [deutschepost.de](https://www.deutschepost.de/de/a/aenderungen2027.html), „vorbehaltlich der abschließenden Genehmigung durch die Bundesnetzagentur“ |
 | Hermes | ab 02.03.2026 | [myhermes.de](https://www.myhermes.de/preise/paeckchen-paket/) |
 | DPD | Beginn nennt die Seite nicht, eingetragen ist der Abruftag | [dpd.com](https://www.dpd.com/de/de/versenden/preise/), Haftung 520 € laut my.dpd.de |
-| GLS | Beginn nennt die Seite nicht, eingetragen ist der Abruftag | [gls-pakete.de](https://www.gls-pakete.de/privat-versenden/preisuebersicht) |
+| GLS | Beginn nennt die Seite nicht, eingetragen ist der Abruftag | [gls-pakete.de](https://www.gls-pakete.de/privat-versenden/preisuebersicht), Haftung 750 € laut [Versandleitfaden](https://www.gls-pakete.de/downloads/Leitfaden_Paketversand_sporadische_Versender_A4_DE-de_2025-02.pdf) (Seite 2, Stand 01/2025) |
 
-Hermes XXL (33,99 €) ist nicht erfasst. DPD Classic XL ist mit den engeren Grenzen für die Abgabe im Paketshop eingetragen (20 kg, 100 cm, Gurtmaß 250 cm).
+GLS verlinkt den Versandleitfaden am 25.12.2026 unter [Downloads](https://www.gls-pakete.de/glossar/downloads). Er gilt für den Versand über gls-pakete.de und die PaketShops. Ersetzt wird höchstens der Einkaufspreis, bei Gebrauchtem der Zeitwert. Seite 3 schließt „Sammlergegenstände“ und „sonstige wertvolle Güter“ über 500 € vom Transport aus. Ob GLS ein teures oder vergriffenes Set dazu zählt, steht dort nicht; der Vergleich berücksichtigt den Ausschluss nicht.
+
+Hermes XXL (33,99 €, ebenfalls nur mit Abholung) ist nicht erfasst. DPD Classic XL ist mit den engeren Grenzen für die Abgabe im Paketshop eingetragen (20 kg, 100 cm, Gurtmaß 250 cm).
 
 ## So rechnet der Vergleich
 

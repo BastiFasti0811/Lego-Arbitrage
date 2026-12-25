@@ -144,6 +144,10 @@ def test_floor_adds_shipping_and_never_exceeds_the_price():
     assert default_min_price(100.0, 6.19) == 76.19
     assert default_min_price(100.0, None) == 70.0
     assert default_min_price(15.0, 6.19) == 15.0
+    # Halbe Cents: dieselben Werte wie in frontend/src/components/tariffForm.test.js.
+    assert default_min_price(20.15) == 14.11
+    assert default_min_price(20.15, 4.59) == 18.7
+    assert default_min_price(9.95) == 6.97
 
 
 async def test_label_adapter_is_a_mock_with_payment_step():
