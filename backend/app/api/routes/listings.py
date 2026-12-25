@@ -52,6 +52,7 @@ from app.services.listing_rules import (
     validate_activation,
 )
 from app.services.official_image import sync_image_note
+from app.tasks import ebay_sync
 
 logger = structlog.get_logger()
 router = APIRouter()
@@ -132,6 +133,11 @@ class ListingResponse(BaseModel):
     ebay_listing_id: str | None = None
 
     model_config = {"from_attributes": True}
+
+
+class EndedListingResponse(ListingResponse):
+    # Was der Abgleich beim Beenden gefunden hat (derselbe Text geht per Telegram raus).
+    sync_message: str | None = None
 
 
 class PreparedListingResponse(BaseModel):
@@ -501,23 +507,28 @@ async def update_listing(
     return to_listing_response(listing)
 
 
-@router.post("/{item_id}/listings/{listing_id}/end", response_model=ListingResponse)
+@router.post("/{item_id}/listings/{listing_id}/end", response_model=EndedListingResponse)
 async def end_listing(item_id: int, listing_id: int, session: AsyncSession = Depends(get_session)):
-    """Anzeige geloescht/abgelaufen — Zeile bleibt als Historie (ENDED)."""
+    """Anzeige geloescht/abgelaufen — Zeile bleibt als Historie (ENDED).
+
+    Ein per API eingestelltes Angebot wird auf eBay zurueckgezogen und mit seinen
+    Bestellungen abgeglichen. War es schon verkauft, ist das Listing danach SOLD."""
     listing = await _get_listing(item_id, listing_id, session)
     if listing.status not in OPEN_LISTING_STATUSES:
         raise HTTPException(status_code=400, detail="Listing ist bereits beendet")
+    found = ebay_listing.SyncResult()
     if ebay_listing.is_api_listing(listing) and listing.status != ListingStatus.DRAFT.value:
-        # Per API eingestellt: das Angebot auf eBay zuerst zurueckziehen.
         try:
             async with ebay_client() as client:
-                await ebay_listing.end_listing(listing, client)
+                found = await ebay_listing.end_and_sync(session, listing, client)
         except EbayError as exc:
             raise _ebay_http_error(exc) from exc
-    listing.status = ListingStatus.ENDED.value
+    else:
+        listing.status = ListingStatus.ENDED.value
     await session.commit()
+    message, _sent = await ebay_sync.report(found)
     await session.refresh(listing)
-    return to_listing_response(listing)
+    return EndedListingResponse(**to_listing_response(listing).model_dump(), sync_message=message)
 
 
 @router.delete("/{item_id}/listings/{listing_id}")

@@ -394,6 +394,7 @@ function PreparePanel({ item, platform, onDone }) {
 }
 
 function OpenListing({ itemId, listing, onDone }) {
+  const toast = useToast();
   const [priceDraft, setPriceDraft] = useState("");
   const [error, setError] = useState(null);
   const patch = useMutation({
@@ -406,8 +407,10 @@ function OpenListing({ itemId, listing, onDone }) {
   });
   const end = useMutation({
     mutationFn: () => api.endListing(itemId, listing.id),
-    onSuccess: () => {
+    onSuccess: (ended) => {
       setError(null);
+      // Beim Beenden eines eBay-Angebots gleicht die App dessen Bestellungen ab (#71).
+      if (ended.sync_message) toast.warning(ended.sync_message);
       onDone();
     },
     onError: (err) => setError(err.message),
@@ -437,8 +440,8 @@ function OpenListing({ itemId, listing, onDone }) {
           className="text-xs px-2 py-1 rounded bg-bg-hover text-text-primary border border-border">
           {listing.status === "PAUSED" ? "Fortsetzen" : "Pausieren"}
         </button>
-        <button onClick={() => end.mutate()}
-          className="text-xs px-2 py-1 rounded bg-bg-hover text-no-go border border-border">Beendet/geloescht</button>
+        <button onClick={() => end.mutate()} disabled={end.isPending}
+          className="text-xs px-2 py-1 rounded bg-bg-hover text-no-go border border-border disabled:opacity-50">Beendet/geloescht</button>
       </div>
       {listing.suggested_price != null && listing.status === "ACTIVE" && (
         <div className="rounded-lg border border-lego-yellow/40 bg-bg-primary p-2 space-y-2">
@@ -472,6 +475,8 @@ export default function ListingManager({ item, onClose, onChanged }) {
   };
 
   const history = listings.filter((x) => x.status === "ENDED" || x.status === "SOLD");
+  // `item` ist der Stand beim Oeffnen; findet erst das Beenden den eBay-Verkauf, steht er nur am Listing.
+  const sold = item.status === "SOLD" || listings.some((x) => x.status === "SOLD");
 
   return (
     <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" onClick={onClose}>
@@ -481,7 +486,7 @@ export default function ListingManager({ item, onClose, onChanged }) {
           <h3 className="font-bold text-text-primary">Listings — {item.set_name}</h3>
           <button onClick={onClose} className="text-text-secondary hover:text-text-primary">✕</button>
         </div>
-        {item.status === "SOLD" && (
+        {sold && (
           <p className="text-xs text-no-go mb-2">
             Artikel ist verkauft — offene Anzeigen unten mit „Beendet/geloescht" abraeumen!
           </p>
@@ -500,9 +505,9 @@ export default function ListingManager({ item, onClose, onChanged }) {
           return (
             <div key={platform} className="border-t border-border/50 py-3">
               <p className="text-sm font-bold text-text-primary mb-2">{PLATFORM_LABELS[platform]}</p>
-              {open && (!isDraft || item.status === "SOLD") ? (
+              {open && (!isDraft || sold) ? (
                 <OpenListing itemId={item.id} listing={open} onDone={refresh} />
-              ) : item.status !== "SOLD" ? (
+              ) : !sold ? (
                 isDraft ? (
                   <DraftPanel item={item} listing={open} onDone={refresh} />
                 ) : (

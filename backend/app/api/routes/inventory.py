@@ -769,6 +769,12 @@ async def update_inventory_item(
     item = await _get_item(item_id, session)
     if item.item_type == InventoryItemType.LEGO.value and "product_group" in data.model_fields_set:
         raise HTTPException(status_code=400, detail="Warengruppe ist bei Lego-Artikeln fest 'Lego'")
+    if "quantity" in data.model_fields_set and data.quantity != item.quantity and _has_live_ebay_offer(item):
+        # eBay verkauft weiter die eingestellte Menge; der Abgleich haelt den Posten sonst zu frueh
+        # fuer ausverkauft und schliesst das Listing, spaetere Bestellungen gingen verloren (#71).
+        raise HTTPException(
+            status_code=409, detail="Läuft auf eBay — erst das eBay-Angebot beenden, dann die Menge ändern"
+        )
     for key, value in data.model_dump(exclude_unset=True).items():
         setattr(item, key, value)
     if "condition" in data.model_fields_set:

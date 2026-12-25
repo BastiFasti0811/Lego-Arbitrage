@@ -63,8 +63,9 @@ function EndLeftoverButton({ entry }) {
   const queryClient = useQueryClient();
   const end = useMutation({
     mutationFn: () => api.endListing(entry.item_id, entry.listing.id),
-    onSuccess: () => {
-      toast.success("Anzeige als beendet markiert");
+    onSuccess: (ended) => {
+      if (ended.sync_message) toast.warning(ended.sync_message);
+      else toast.success("Anzeige als beendet markiert");
       queryClient.invalidateQueries({ queryKey: ["dueAdjustments"] });
       queryClient.invalidateQueries({ queryKey: ["inventory"] });
     },
