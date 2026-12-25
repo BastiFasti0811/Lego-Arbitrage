@@ -253,9 +253,14 @@ export const api = {
     request(`/inventory/${itemId}/listings/${listingId}/activate`, { method: "POST", body: JSON.stringify(data) }),
   refreshListingText: (itemId, listingId) =>
     request(`/inventory/${itemId}/listings/${listingId}/refresh-text`, { method: "POST" }),
-  updateListing: (itemId, listingId, data) =>
-    request(`/inventory/${itemId}/listings/${listingId}`, { method: "PATCH", body: JSON.stringify(data) }),
-  endListing: (itemId, listingId) => request(`/inventory/${itemId}/listings/${listingId}/end`, { method: "POST" }),
+  // confirmEbay: Sebastian hat den Schreibzugriff auf eBay im Dialog bestätigt (#49).
+  updateListing: (itemId, listingId, data, confirmEbay = false) =>
+    request(`/inventory/${itemId}/listings/${listingId}?confirm_ebay=${confirmEbay}`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    }),
+  endListing: (itemId, listingId, confirmEbay = false) =>
+    request(`/inventory/${itemId}/listings/${listingId}/end?confirm_ebay=${confirmEbay}`, { method: "POST" }),
   deleteListing: (itemId, listingId) => request(`/inventory/${itemId}/listings/${listingId}`, { method: "DELETE" }),
   // Kleinanzeigen per Browser (Nachtrag ADR 0002): Auftrag, Freigabe, Abbruch. Kein Loeschen.
   requestPosting: (itemId, listingId, dryRun) =>
@@ -266,11 +271,17 @@ export const api = {
   cancelPosting: (jobId) => request(`/listings/posting-jobs/${jobId}/cancel`, { method: "POST" }),
   // eBay Sell API (Nachtrag ADR 0002): Status ohne Secrets, Einstellen auf Klick
   ebayStatus: () => request("/listings/ebay/status"),
-  publishOnEbay: (itemId, listingId) => request(`/inventory/${itemId}/listings/${listingId}/ebay/publish`, { method: "POST" }),
+  publishOnEbay: (itemId, listingId, confirmEbay = false) =>
+    request(`/inventory/${itemId}/listings/${listingId}/ebay/publish?confirm_ebay=${confirmEbay}`, { method: "POST" }),
+  sendEbayTracking: (itemId, listingId, data, confirmEbay = false) =>
+    request(`/inventory/${itemId}/listings/${listingId}/ebay/tracking?confirm_ebay=${confirmEbay}`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
   // Tages-Check (PR 3): faellige Anpassungen und die drei Antworten auf einen Vorschlag.
   dueAdjustments: () => request("/listings/due"),
-  acceptSuggestion: (itemId, listingId) =>
-    request(`/inventory/${itemId}/listings/${listingId}/suggestion/accept`, { method: "POST" }),
+  acceptSuggestion: (itemId, listingId, confirmEbay = false) =>
+    request(`/inventory/${itemId}/listings/${listingId}/suggestion/accept?confirm_ebay=${confirmEbay}`, { method: "POST" }),
   snoozeSuggestion: (itemId, listingId) =>
     request(`/inventory/${itemId}/listings/${listingId}/suggestion/snooze`, { method: "POST" }),
   dismissSuggestion: (itemId, listingId) =>

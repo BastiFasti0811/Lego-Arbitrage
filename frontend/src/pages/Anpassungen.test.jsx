@@ -1,0 +1,55 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, expect, it, vi } from "vitest";
+import { ToastProvider } from "../components/Toast";
+import { active } from "../test/fixtures";
+import Anpassungen from "./Anpassungen";
+
+vi.mock("../api/client", () => ({ api: { dueAdjustments: vi.fn(), endListing: vi.fn() } }));
+const { api } = await import("../api/client");
+
+afterEach(() => vi.unstubAllGlobals());
+
+function renderPage() {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <ToastProvider>
+        <Anpassungen />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+}
+
+it.each([
+  ["🔴 Doppelt verkauft: 75192 Millennium Falcon (eBay-Bestellung 12-34567-89012)", /Doppelt verkauft/],
+  [null, "Anzeige als beendet markiert"],
+])("meldet nach dem Beenden einer Restanzeige, was der eBay-Abgleich fand (%s)", async (syncMessage, shown) => {
+  const listing = active("EBAY");
+  api.dueAdjustments.mockResolvedValue({
+    sold_leftovers: [{ item_id: 21, item_label: "75192 Millennium Falcon", days_online: 3, listing }],
+  });
+  api.endListing.mockResolvedValue({ ...listing, status: "ENDED", sync_message: syncMessage });
+  renderPage();
+
+  await userEvent.click(await screen.findByRole("button", { name: "Gelöscht – beenden" }));
+
+  expect(await screen.findByRole("status")).toHaveTextContent(shown);
+  expect(api.endListing).toHaveBeenCalledWith(21, listing.id, undefined); // von Hand eingestellt: keine Rückfrage
+});
+
+it("zieht ein API-Angebot erst nach der Bestätigung zurück (#49)", async () => {
+  const listing = { ...active("EBAY"), via_ebay_api: true };
+  api.endListing.mockReset().mockResolvedValue({ ...listing, status: "ENDED" });
+  api.dueAdjustments.mockResolvedValue({ sold_leftovers: [{ item_id: 21, item_label: "75192", listing }] });
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+  vi.stubGlobal("confirm", confirm);
+  renderPage();
+  const button = await screen.findByRole("button", { name: "Auf eBay beenden" });
+
+  await userEvent.click(button);
+  expect(api.endListing).not.toHaveBeenCalled();
+
+  await userEvent.click(button);
+  expect(api.endListing).toHaveBeenCalledWith(21, listing.id, true);
+});

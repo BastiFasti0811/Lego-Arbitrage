@@ -49,6 +49,7 @@ CONFIG = EbayConfig(
     runame="Sebastian-LegoArb-SBX-abc",
     refresh_token="v^1.1#i^1#r^1#refresh-geheim",
     marketplace_id="EBAY_DE",
+    dry_run=False,  # Testmodus und Bestaetigung: test_ebay_write_guard.py
 )
 
 
@@ -182,7 +183,7 @@ def fake():
 
 @pytest.fixture
 def client(fake):
-    return EbayClient(CONFIG, transport=httpx.MockTransport(fake.handler))
+    return EbayClient(CONFIG, confirmed=True, transport=httpx.MockTransport(fake.handler))
 
 
 # ── echte Zeilen ─────────────────────────────────────────────────────
@@ -445,7 +446,7 @@ async def test_second_attempt_after_failed_publish_reuses_the_offer(db, fake, cl
     assert listing.ebay_offer_id == "O1"
 
     del fake.fail["/publish"]
-    async with EbayClient(CONFIG, transport=httpx.MockTransport(fake.handler)) as retry:
+    async with EbayClient(CONFIG, confirmed=True, transport=httpx.MockTransport(fake.handler)) as retry:
         await ebay_listing.publish_listing(listing, item, retry, photo_root=photo_root)
     assert listing.status == ListingStatus.ACTIVE.value
     assert len(fake.offers) == 1  # kein zweites Angebot
@@ -512,8 +513,9 @@ async def test_single_policy_with_other_name_is_taken(fake, client):
 
 async def _published(db, fake, photo_root, **kwargs):
     listing, item = _draft(db, photo_root, **kwargs)
-    async with EbayClient(CONFIG, transport=httpx.MockTransport(fake.handler)) as setup_client:
+    async with EbayClient(CONFIG, confirmed=True, transport=httpx.MockTransport(fake.handler)) as setup_client:
         await ebay_listing.publish_listing(listing, item, setup_client, photo_root=photo_root)
+    db._session.flush()  # wie das Commit der Route; end_and_sync laedt das Listing neu
     fake.calls.clear()
     return listing, item
 
@@ -541,7 +543,7 @@ async def test_price_push_ignores_listings_posted_by_hand(db, fake, client, phot
 async def test_end_withdraws_the_offer_and_keeps_history(db, fake, client, photo_root):
     listing, _item = await _published(db, fake, photo_root)
     async with client:
-        await ebay_listing.end_listing(listing, client)
+        await ebay_listing.end_and_sync(db, listing, client)
     assert fake.withdrawn == ["O1"]
     assert listing.status == ListingStatus.ENDED.value
 
@@ -589,7 +591,7 @@ async def test_ebay_sale_marks_item_sold_and_reports_open_kleinanzeigen_ad(db, f
     assert "Kleinanzeigen-Anzeige von Hand löschen" in message
 
     # zweiter Lauf: nichts mehr zu tun
-    async with EbayClient(CONFIG, transport=httpx.MockTransport(fake.handler)) as again:
+    async with EbayClient(CONFIG, confirmed=True, transport=httpx.MockTransport(fake.handler)) as again:
         assert (await ebay_listing.sync_sales(db, again, NOW)).sold == []
 
 
@@ -631,27 +633,30 @@ async def test_partial_sale_is_reported_not_booked(db, fake, client, photo_root)
         result = await ebay_listing.sync_sales(db, client, NOW)
     assert item.status == InventoryStatus.HOLDING.value
     assert result.partial == ["75192 Millennium Falcon: 1 von 3 verkauft"]
-    assert "erst das eBay-Angebot beenden" in format_sync_message(result)
+    assert "sobald das eBay-Angebot beendet ist" in format_sync_message(result)
 
     # derselbe Stand beim naechsten Lauf: keine zweite Meldung
-    async with EbayClient(CONFIG, transport=httpx.MockTransport(fake.handler)) as again:
+    async with EbayClient(CONFIG, confirmed=True, transport=httpx.MockTransport(fake.handler)) as again:
         assert (await ebay_listing.sync_sales(db, again, NOW)).partial == []
     # neue Bestellung zum selben Posten: wieder gemeldet
     second = _order(listing.ebay_sku, qty=1)
     second["orderId"] = "99-00000-00001"
     fake.orders.append(second)
-    async with EbayClient(CONFIG, transport=httpx.MockTransport(fake.handler)) as third:
+    async with EbayClient(CONFIG, confirmed=True, transport=httpx.MockTransport(fake.handler)) as third:
         assert (await ebay_listing.sync_sales(db, third, NOW)).partial == ["75192 Millennium Falcon: 2 von 3 verkauft"]
 
 
-async def test_item_sold_elsewhere_ends_the_running_ebay_offer(db, fake, client, photo_root):
+async def test_item_sold_elsewhere_is_reported_once_and_the_offer_stays_untouched(db, fake, client, photo_root):
+    """Zurueckziehen schreibt bei eBay und braucht Sebastians Bestaetigung; der Abgleich hat keine (#49)."""
     listing, item = await _published(db, fake, photo_root)
     item.status = InventoryStatus.SOLD.value  # auf Kleinanzeigen verkauft, in der App markiert
     async with client:
         result = await ebay_listing.sync_sales(db, client, NOW)
-    assert fake.withdrawn == ["O1"]
-    assert listing.status == ListingStatus.ENDED.value
-    assert result.withdrawn == 1
+        assert (await ebay_listing.sync_sales(db, client, NOW)).still_running == []
+    assert result.still_running == ["75192 Millennium Falcon"]
+    assert "eBay-Angebot läuft noch: 75192 Millennium Falcon" in format_sync_message(result)
+    assert fake.withdrawn == []
+    assert listing.status == ListingStatus.ACTIVE.value
 
 
 async def test_sync_without_api_listings_does_not_call_ebay(db, fake, client):
@@ -668,9 +673,11 @@ async def test_publish_route_activates_listing(monkeypatch, db, fake, photo_root
     listing, item = _draft(db, photo_root)
     monkeypatch.setattr(listing_routes, "PHOTO_STORAGE_ROOT", photo_root)
     monkeypatch.setattr(
-        listing_routes, "ebay_client", lambda: EbayClient(CONFIG, transport=httpx.MockTransport(fake.handler))
+        listing_routes, "ebay_client", lambda confirmed: EbayClient(
+            CONFIG, confirmed=confirmed, transport=httpx.MockTransport(fake.handler)
+        ),
     )
-    response = await listing_routes.publish_on_ebay(item.id, listing.id, session=db)
+    response = await listing_routes.publish_on_ebay(item.id, listing.id, confirm_ebay=True, session=db)
     assert response.status == ListingStatus.ACTIVE.value
     assert response.ebay_listing_id == "110551234567"
 
@@ -680,10 +687,12 @@ async def test_publish_route_keeps_offer_id_when_ebay_fails(monkeypatch, db, fak
     fake.fail["/publish"] = (400, {"errors": [{"errorId": 25002, "message": "Marke fehlt"}]})
     monkeypatch.setattr(listing_routes, "PHOTO_STORAGE_ROOT", photo_root)
     monkeypatch.setattr(
-        listing_routes, "ebay_client", lambda: EbayClient(CONFIG, transport=httpx.MockTransport(fake.handler))
+        listing_routes, "ebay_client", lambda confirmed: EbayClient(
+            CONFIG, confirmed=confirmed, transport=httpx.MockTransport(fake.handler)
+        ),
     )
     with pytest.raises(HTTPException) as exc:
-        await listing_routes.publish_on_ebay(item.id, listing.id, session=db)
+        await listing_routes.publish_on_ebay(item.id, listing.id, confirm_ebay=True, session=db)
     assert exc.value.status_code == 502
     assert "Marke fehlt" in exc.value.detail
     db._session.expire_all()
@@ -694,16 +703,18 @@ async def test_publish_route_without_credentials_is_409(monkeypatch, db, photo_r
     listing, item = _draft(db, photo_root)
     monkeypatch.setattr(settings, "ebay_refresh_token", None)
     with pytest.raises(HTTPException) as exc:
-        await listing_routes.publish_on_ebay(item.id, listing.id, session=db)
+        await listing_routes.publish_on_ebay(item.id, listing.id, confirm_ebay=True, session=db)
     assert exc.value.status_code == 409
 
 
 async def test_end_route_withdraws_api_listing(monkeypatch, db, fake, photo_root):
     listing, item = await _published(db, fake, photo_root)
     monkeypatch.setattr(
-        listing_routes, "ebay_client", lambda: EbayClient(CONFIG, transport=httpx.MockTransport(fake.handler))
+        listing_routes, "ebay_client", lambda confirmed: EbayClient(
+            CONFIG, confirmed=confirmed, transport=httpx.MockTransport(fake.handler)
+        ),
     )
-    response = await listing_routes.end_listing(item.id, listing.id, session=db)
+    response = await listing_routes.end_listing(item.id, listing.id, confirm_ebay=True, session=db)
     assert response.status == ListingStatus.ENDED.value
     assert fake.withdrawn == ["O1"]
 
@@ -713,10 +724,12 @@ async def test_accepted_suggestion_is_not_stored_when_ebay_rejects_the_price(mon
     listing.suggested_price = 585.0
     fake.fail["bulk_update_price_quantity"] = (400, {"errors": [{"errorId": 25005, "message": "Preis ungültig"}]})
     monkeypatch.setattr(
-        listing_routes, "ebay_client", lambda: EbayClient(CONFIG, transport=httpx.MockTransport(fake.handler))
+        listing_routes, "ebay_client", lambda confirmed: EbayClient(
+            CONFIG, confirmed=confirmed, transport=httpx.MockTransport(fake.handler)
+        ),
     )
     with pytest.raises(HTTPException) as exc:
-        await listing_routes.accept_suggestion(item.id, listing.id, session=db)
+        await listing_routes.accept_suggestion(item.id, listing.id, confirm_ebay=True, session=db)
     assert exc.value.status_code == 502
     assert listing.current_price == 649.9
 
@@ -741,7 +754,7 @@ async def test_setup_creates_missing_policies_and_location_once(monkeypatch, fak
     assert address == {"postalCode": "10115", "city": "Berlin", "country": "DE"}  # keine Strasse
 
     fake.calls.clear()
-    async with EbayClient(CONFIG, transport=httpx.MockTransport(fake.handler)) as again:
+    async with EbayClient(CONFIG, confirmed=True, transport=httpx.MockTransport(fake.handler)) as again:
         await ensure_setup(again, out=lambda _line: None)
     assert fake.paths("POST") == []  # idempotent
 
@@ -781,10 +794,12 @@ async def test_timeout_on_publish_keeps_offer_and_retry_takes_the_live_listing(m
     fake.network_error = "/publish"
     monkeypatch.setattr(listing_routes, "PHOTO_STORAGE_ROOT", photo_root)
     monkeypatch.setattr(
-        listing_routes, "ebay_client", lambda: EbayClient(CONFIG, transport=httpx.MockTransport(fake.handler))
+        listing_routes, "ebay_client", lambda confirmed: EbayClient(
+            CONFIG, confirmed=confirmed, transport=httpx.MockTransport(fake.handler)
+        ),
     )
     with pytest.raises(HTTPException) as exc:
-        await listing_routes.publish_on_ebay(item.id, listing.id, session=db)
+        await listing_routes.publish_on_ebay(item.id, listing.id, confirm_ebay=True, session=db)
     assert exc.value.status_code == 502
     assert "Ergebnis unklar" in exc.value.detail
     assert listing.ebay_offer_id == "O1"
@@ -793,7 +808,7 @@ async def test_timeout_on_publish_keeps_offer_and_retry_takes_the_live_listing(m
     fake.network_error = None
     fake.published.add("O1")
     fake.calls.clear()
-    response = await listing_routes.publish_on_ebay(item.id, listing.id, session=db)
+    response = await listing_routes.publish_on_ebay(item.id, listing.id, confirm_ebay=True, session=db)
     assert response.status == ListingStatus.ACTIVE.value
     assert response.ebay_listing_id == "110551234567"
     assert not [p for p in fake.paths() if p.endswith("/publish")]
@@ -803,7 +818,7 @@ async def test_offer_already_ended_on_ebay_is_just_marked_ended(db, fake, client
     listing, _item = await _published(db, fake, photo_root)
     fake.published.discard("O1")  # ausverkauft oder in eBay von Hand beendet
     async with client:
-        await ebay_listing.end_listing(listing, client)
+        await ebay_listing.end_and_sync(db, listing, client)
     assert fake.withdrawn == []
     assert listing.status == ListingStatus.ENDED.value
 
@@ -817,7 +832,7 @@ async def test_order_for_item_already_sold_elsewhere_is_reported_once(db, fake, 
     assert result.double_sales == ["75192 Millennium Falcon (eBay-Bestellung 12-34567-89012)"]
     assert "Doppelt verkauft" in format_sync_message(result)
     assert listing.status == ListingStatus.SOLD.value
-    async with EbayClient(CONFIG, transport=httpx.MockTransport(fake.handler)) as again:
+    async with EbayClient(CONFIG, confirmed=True, transport=httpx.MockTransport(fake.handler)) as again:
         assert (await ebay_listing.sync_sales(db, again, NOW)).double_sales == []
 
 
@@ -873,7 +888,7 @@ async def test_split_is_possible_after_ending_the_ebay_offer(monkeypatch, db, fa
     monkeypatch.setattr(inventory_routes, "PHOTO_STORAGE_ROOT", photo_root)
     listing, item = await _published(db, fake, photo_root, quantity=3)
     async with client:
-        await ebay_listing.end_listing(listing, client)
+        await ebay_listing.end_and_sync(db, listing, client)
     response = await split_inventory_item(item.id, SplitRequest(split_quantity=1), session=db)
     assert (item.quantity, response.quantity) == (2, 1)
 
@@ -899,10 +914,12 @@ async def test_running_kleinanzeigen_job_is_flagged_not_cancelled(db, fake, clie
 async def test_incomplete_draft_is_400_not_502(monkeypatch, db, fake, photo_root):
     listing, item = _draft(db, photo_root, photos=0)
     monkeypatch.setattr(
-        listing_routes, "ebay_client", lambda: EbayClient(CONFIG, transport=httpx.MockTransport(fake.handler))
+        listing_routes, "ebay_client", lambda confirmed: EbayClient(
+            CONFIG, confirmed=confirmed, transport=httpx.MockTransport(fake.handler)
+        ),
     )
     with pytest.raises(HTTPException) as exc:
-        await listing_routes.publish_on_ebay(item.id, listing.id, session=db)
+        await listing_routes.publish_on_ebay(item.id, listing.id, confirm_ebay=True, session=db)
     assert exc.value.status_code == 400
 
 

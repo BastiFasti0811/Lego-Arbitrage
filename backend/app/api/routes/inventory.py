@@ -52,6 +52,7 @@ from app.services.catalog import (
     CatalogRateLimitedError,
     get_catalog,
 )
+from app.services.ebay_listing import is_api_listing
 from app.services.goal_progress import lego_listing_counts
 from app.services.official_image import fetch_official_image, sync_image_note
 from app.tasks.celery_app import celery_app
@@ -236,6 +237,11 @@ class InventoryResponse(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class SoldItemResponse(InventoryResponse):
+    # Per eBay-API verkauft: Listing, ueber das die App die Sendungsnummer meldet.
+    ebay_tracking_listing_id: int | None = None
 
 
 class PortfolioSummary(BaseModel):
@@ -769,6 +775,12 @@ async def update_inventory_item(
     item = await _get_item(item_id, session)
     if item.item_type == InventoryItemType.LEGO.value and "product_group" in data.model_fields_set:
         raise HTTPException(status_code=400, detail="Warengruppe ist bei Lego-Artikeln fest 'Lego'")
+    if "quantity" in data.model_fields_set and data.quantity != item.quantity and _has_live_ebay_offer(item):
+        # eBay verkauft weiter die eingestellte Menge; der Abgleich haelt den Posten sonst zu frueh
+        # fuer ausverkauft und schliesst das Listing, spaetere Bestellungen gingen verloren (#71).
+        raise HTTPException(
+            status_code=409, detail="Läuft auf eBay — erst das eBay-Angebot beenden, dann die Menge ändern"
+        )
     for key, value in data.model_dump(exclude_unset=True).items():
         setattr(item, key, value)
     if "condition" in data.model_fields_set:
@@ -1143,14 +1155,28 @@ async def portfolio_summary(session: AsyncSession = Depends(get_session)):
     )
 
 
-@router.get("/history", response_model=list[InventoryResponse])
+def _ebay_tracking_listing_id(item: InventoryItem) -> int | None:
+    """Das juengste API-Angebot, wenn der Posten auf eBay verkauft ist. Auch ein
+    beendetes: Taucht die Bestellung erst danach auf, traegt Sebastian den Verkauf von Hand ein."""
+    if (item.sell_platform or "").strip().casefold() != "ebay":
+        return None
+    closed = (ListingStatus.SOLD.value, ListingStatus.ENDED.value)
+    return max((x.id for x in item.listings if x.status in closed and is_api_listing(x)), default=None)
+
+
+@router.get("/history", response_model=list[SoldItemResponse])
 async def inventory_history(session: AsyncSession = Depends(get_session)):
     result = await session.execute(
         select(InventoryItem)
         .where(InventoryItem.status == InventoryStatus.SOLD.value)
         .order_by(InventoryItem.sell_date.desc())
     )
-    return [_to_response(item) for item in result.scalars().all()]
+    return [
+        SoldItemResponse(
+            **_to_response(item).model_dump(), ebay_tracking_listing_id=_ebay_tracking_listing_id(item)
+        )
+        for item in result.scalars().all()
+    ]
 
 
 async def _find_matching_analysis(
