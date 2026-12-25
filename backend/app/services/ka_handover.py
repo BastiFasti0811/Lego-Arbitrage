@@ -19,16 +19,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.domain.condition import normalize_condition
+from app.domain.photos import own_photos, photos_for_listing
 from app.models.inventory import InventoryItem, InventoryItemType
 from app.models.listing import Listing, ListingPlatform, ListingStatus, PriceType
 from app.services.listing_photos import export_photos
 from app.services.listing_prepare import ListingPrepareError, check_item_can_be_listed
+from app.services.listing_rules import KA_BODY_MAX
+from app.services.official_image import with_image_note
 
 CREATE_URL = "https://www.kleinanzeigen.de/p-anzeige-aufgeben.html"
 
-# Grenzen des Kleinanzeigen-Formulars.
+# Titelgrenze des Kleinanzeigen-Formulars; die des Textes steht in listing_rules.
 KA_TITLE_MAX = 65
-KA_BODY_MAX = 4000
 
 # Auswahlwerte im Feld "Zustand" auf kleinanzeigen.de (Gegenrichtung zu
 # `_LABEL_TO_CONDITION` in app.domain.condition).
@@ -85,13 +87,13 @@ def ka_price(price: float) -> int:
 def missing_parts(listing: Listing, item: InventoryItem) -> list[str]:
     """Was vor dem Einstellen noch fehlt. Leer = einstellbereit."""
     missing = []
-    if not item.photos:
+    if not own_photos(item):
         missing.append(NO_PHOTOS)
     if ka_condition(item.condition) is None:
         missing.append("Zustand am Posten nicht eingetragen")
     if not (listing.title or "").strip() or not (listing.body or "").strip():
         missing.append("Titel oder Text fehlt")
-    elif len(listing.body) > KA_BODY_MAX:
+    elif len(with_image_note(listing.body, item, listing.platform)) > KA_BODY_MAX:
         missing.append(f"Text ist länger als {KA_BODY_MAX} Zeichen")
     if not listing.current_price or listing.current_price <= 0:
         missing.append("Preis fehlt")
@@ -114,12 +116,12 @@ def build_handover(listing: Listing, item: InventoryItem) -> Handover:
         listing_id=listing.id,
         item_id=item.id,
         title=ka_title(listing.title),
-        body=listing.body,
+        body=with_image_note(listing.body, item, listing.platform),
         price=ka_price(listing.current_price),
         price_type="VB" if listing.price_type == PriceType.VB.value else "Festpreis",
         condition=ka_condition(item.condition),
         category=KA_LEGO_CATEGORY if is_lego else (listing.platform_category or None),
-        photo_count=len(item.photos),
+        photo_count=len(photos_for_listing(item, listing.platform)),
         create_url=CREATE_URL,
         missing=missing_parts(listing, item),
     )
@@ -162,7 +164,7 @@ def build_zip(handover: Handover, item: InventoryItem, storage_root: Path) -> by
     with tempfile.TemporaryDirectory(prefix="ka-handover-") as tmp:
         photos = export_photos(item, storage_root, Path(tmp) / "photos")
         missing = list(handover.missing)
-        if item.photos and not photos:
+        if handover.photo_count and not photos:
             missing.insert(0, "Keine Fotodatei auf dem Server gefunden, Fotos am Posten prüfen")
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:

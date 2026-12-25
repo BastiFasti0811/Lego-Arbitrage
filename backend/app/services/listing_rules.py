@@ -13,6 +13,9 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from app.models.listing import ListingPlatform, ListingPriceChange, PriceType
 
+# Laengstes Beschreibungsfeld, das Kleinanzeigen annimmt.
+KA_BODY_MAX = 4000
+
 
 def default_min_price(price: float) -> float:
     """Schmerzgrenzen-Vorbefuellung: 70 % vom Startpreis, kaufmaennisch gerundet (Grill-Entscheid Q5)."""

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
-import { copyListingText, downloadPhotos, PLATFORM_LABELS, platformCreateUrl } from "../pages/listingPrep";
+import { copyListingText, downloadPhotos, isOfficialPhoto, photosForListing, PLATFORM_LABELS, platformCreateUrl } from "../pages/listingPrep";
 import { formatEuro } from "../lib/euro";
 import SuggestionActions from "./SuggestionActions";
 import { useToast } from "./toastContext";
@@ -171,7 +171,8 @@ function DraftPanel({ item, listing, onDone }) {
   const [price, setPrice] = useState(listing.current_price != null ? String(listing.current_price) : "");
   const [listedAt, setListedAt] = useState(today());
   const [minPrice, setMinPrice] = useState("");
-  const photoCount = item.photos?.length || 0;
+  const photos = photosForListing(item, listing.platform);
+  const official = photos.find(isOfficialPhoto);
   const platformLabel = PLATFORM_LABELS[listing.platform];
 
   const savePrice = useMutation({
@@ -216,7 +217,7 @@ function DraftPanel({ item, listing, onDone }) {
   };
 
   const handlePhotos = () => {
-    const count = downloadPhotos(item);
+    const count = downloadPhotos(item, listing.platform);
     if (count === 0) toast.warning("Keine Fotos hinterlegt — vor dem Einstellen unter „Bearbeiten“ ergänzen");
     else toast.info(`${count} Foto${count > 1 ? "s" : ""} werden geladen`);
   };
@@ -242,7 +243,7 @@ function DraftPanel({ item, listing, onDone }) {
             <>
               <button type="button" onClick={handleCopy} className={SMALL_BUTTON}>Text kopieren</button>
               <button type="button" onClick={handlePhotos} className={SMALL_BUTTON}>
-                Fotos laden ({photoCount})
+                Fotos laden ({photos.length})
               </button>
               <a href={platformCreateUrl(item, listing.platform)} target="_blank" rel="noreferrer" className={SMALL_BUTTON}>
                 {platformLabel} öffnen {"↗"}
@@ -253,6 +254,11 @@ function DraftPanel({ item, listing, onDone }) {
             {refreshText.isPending ? "Claude schreibt …" : "Text neu"}
           </button>
         </div>
+        {official && (
+          <p className="text-xs text-text-secondary">
+            Letztes Bild ist das offizielle Produktbild (Quelle: {official.source}). Der Hinweis steht im Text, bitte stehen lassen.
+          </p>
+        )}
       </div>
       {listing.platform === "KLEINANZEIGEN" && <HandoverPanel item={item} listing={listing} />}
       {listing.platform === "EBAY" && <EbayApiPanel item={item} listing={listing} onDone={onDone} />}

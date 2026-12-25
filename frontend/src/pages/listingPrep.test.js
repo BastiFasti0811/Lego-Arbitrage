@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { active, draft, makeItem, photo } from "../test/fixtures";
-import { filterInventory, hasPhoto, isReadyToPost, matchesPhotoFilter } from "./listingPrep";
+import { active, draft, makeItem, officialPhoto, photo } from "../test/fixtures";
+import { filterInventory, hasPhoto, isReadyToPost, matchesPhotoFilter, photosForListing } from "./listingPrep";
 
 describe("Foto- und Bereit-Regeln", () => {
   it("zaehlt nur hochgeladene Fotos, nicht den externen Foto-Link", () => {
@@ -17,6 +17,25 @@ describe("Foto- und Bereit-Regeln", () => {
     expect(isReadyToPost(makeItem({ photos: [photo()], listings: [draft(0)] }))).toBe(false); // ohne Preis
     expect(isReadyToPost(makeItem({ photos: [photo()] }))).toBe(false); // ohne Entwurf
     expect(isReadyToPost(makeItem({ photos: [photo()], listings: [draft(120), active("EBAY")] }))).toBe(false);
+  });
+});
+
+describe("Offizielles Bild", () => {
+  const ids = (item, platform) => photosForListing(item, platform).map((x) => x.id);
+  const photos = [officialPhoto(9), photo(1), photo(2)];
+
+  it("steht hinter den eigenen Fotos und zaehlt nicht als Foto", () => {
+    expect(ids(makeItem({ photos }), "KLEINANZEIGEN")).toEqual([1, 2, 9]);
+    const onlyOfficial = makeItem({ photos: [officialPhoto()], listings: [draft(120)] });
+    expect(ids(onlyOfficial, "KLEINANZEIGEN")).toEqual([]);
+    expect(hasPhoto(onlyOfficial)).toBe(false);
+    expect(isReadyToPost(onlyOfficial)).toBe(false);
+  });
+
+  it("geht bei gebrauchten Sets nicht an eBay", () => {
+    expect(ids(makeItem({ photos }), "EBAY")).toEqual([1, 2, 9]);
+    expect(ids(makeItem({ photos, condition: "USED_COMPLETE" }), "EBAY")).toEqual([1, 2]);
+    expect(ids(makeItem({ photos, condition: "USED_COMPLETE" }), "KLEINANZEIGEN")).toEqual([1, 2, 9]);
   });
 });
 

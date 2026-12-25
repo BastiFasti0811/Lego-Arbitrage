@@ -18,7 +18,9 @@ from PIL import Image
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 
+from app.api.routes import inventory as inventory_routes
 from app.api.routes import listings as listing_routes
+from app.api.routes.inventory import SplitRequest, _to_response, split_inventory_item
 from app.config import settings
 from app.logging_setup import redact_text
 from app.models import Base
@@ -195,6 +197,9 @@ class _AsyncSessionAdapter:
     def add(self, obj):
         self._session.add(obj)
 
+    async def flush(self):
+        self._session.flush()
+
     async def commit(self):
         self._session.commit()
 
@@ -370,6 +375,26 @@ async def test_ebay_error_messages_are_passed_on(fake, client):
 
 
 # ── Einstellen ───────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(("condition", "images"), [("NEW_SEALED", 3), ("USED_COMPLETE", 2)])
+async def test_official_image_goes_out_last_and_labelled_but_never_for_used_items(
+    db, fake, client, photo_root, condition, images
+):
+    listing, item = _draft(db, photo_root, condition=condition)
+    Image.new("RGB", (40, 30), "white").save(photo_root / str(item.id) / "official.jpg")
+    item.photos.append(InventoryPhoto(filename="official.jpg", sort_order=0, kind="official", source="Rebrickable"))
+    db._session.flush()
+
+    async with client:
+        await ebay_listing.publish_listing(listing, item, client, photo_root=photo_root)
+
+    uploads = [r for r in fake.calls if r.url.path.endswith("create_image_from_file")]
+    assert len(uploads) == images
+    product = fake.inventory[listing.ebay_sku]["product"]
+    labelled = images == 3
+    assert ("offizielles Produktbild (Quelle: Rebrickable)" in product["description"]) is labelled
+    assert ("offizielles Produktbild" in fake.offers["O1"]["listingDescription"]) is labelled
 
 
 async def test_publish_runs_inventory_offer_publish_and_activates_listing(db, fake, client, photo_root):
@@ -585,6 +610,7 @@ async def test_partial_sale_is_reported_not_booked(db, fake, client, photo_root)
         result = await ebay_listing.sync_sales(db, client, NOW)
     assert item.status == InventoryStatus.HOLDING.value
     assert result.partial == ["75192 Millennium Falcon: 1 von 3 verkauft"]
+    assert "erst das eBay-Angebot beenden" in format_sync_message(result)
 
     # derselbe Stand beim naechsten Lauf: keine zweite Meldung
     async with EbayClient(CONFIG, transport=httpx.MockTransport(fake.handler)) as again:
@@ -799,6 +825,36 @@ async def test_sale_of_more_pieces_than_in_stock_counts_the_sold_ones(db, fake, 
         await ebay_listing.sync_sales(db, client, NOW)
     # 1200 Erloes - 2 * 500 Kaufkosten - 155,15 Provision - 23,15 Zahlungsgebuehr
     assert item.realized_profit == 21.7
+    # Die Historie rechnet Kaufkosten als total_invested * quantity: passend zum Gewinn.
+    shown = _to_response(item)
+    assert (shown.quantity, shown.total_invested * shown.quantity) == (2, 1000.0)
+
+
+async def test_split_with_live_ebay_offer_leaves_no_sold_piece_in_stock(db, fake, client, photo_root):
+    """#63: Menge 2 eingestellt, Teilen versucht, eBay verkauft 2 Stueck."""
+    listing, item = await _published(db, fake, photo_root, quantity=2)
+    try:
+        await split_inventory_item(item.id, SplitRequest(split_quantity=1), session=db)
+        status = 200
+    except HTTPException as exc:
+        status = exc.status_code
+    fake.orders = [_order(listing.ebay_sku, qty=2, price="1200.00")]
+    async with client:
+        await ebay_listing.sync_sales(db, client, NOW)
+
+    items = db._session.query(InventoryItem).all()
+    assert [(x.status, x.quantity) for x in items] == [(InventoryStatus.SOLD.value, 2)]
+    assert status == 409
+
+
+async def test_split_is_possible_after_ending_the_ebay_offer(monkeypatch, db, fake, client, photo_root):
+    """Der Weg aus der 409 und aus der Teilverkauf-Meldung: beenden, dann teilen."""
+    monkeypatch.setattr(inventory_routes, "PHOTO_STORAGE_ROOT", photo_root)
+    listing, item = await _published(db, fake, photo_root, quantity=3)
+    async with client:
+        await ebay_listing.end_listing(listing, client)
+    response = await split_inventory_item(item.id, SplitRequest(split_quantity=1), session=db)
+    assert (item.quantity, response.quantity) == (2, 1)
 
 
 async def test_incomplete_draft_is_400_not_502(monkeypatch, db, fake, photo_root):
