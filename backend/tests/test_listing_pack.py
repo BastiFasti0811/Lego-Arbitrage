@@ -25,10 +25,12 @@ def _listing(status, listed_at=None, platform="KLEINANZEIGEN"):
 
 def _item(
     item_id=1, *, status="HOLDING", item_type="LEGO", listings=(), photos=(), market=None, buy=None,
-    condition="NEW_SEALED",
+    condition="NEW_SEALED", location_box="B01",
 ):
     return SimpleNamespace(
         id=item_id,
+        sku=f"L-{item_id:04d}",
+        location_box=location_box,
         status=status,
         item_type=item_type,
         condition=condition,
@@ -129,7 +131,7 @@ def _entry(**overrides):
         price=450.0,
         price_type="VB",
         text_source="KI",
-        storage_location="Kiste 3",
+        location="B03/2",
         photo_paths=[],
     )
     base.update(overrides)
@@ -141,7 +143,7 @@ def test_entry_escapes_html_and_offers_copyable_blocks():
 
     assert "<b>1/5 · 75192 Millennium &lt;Falcon&gt;</b>" in text
     assert "450 € VB" in text
-    assert "📦 Kiste 3" in text
+    assert "📦 B03/2" in text
     assert "⚠️ keine Fotos" in text
     assert "<code>LEGO 75192 Millennium Falcon</code>" in text
     assert "<pre>Toller Zustand &amp; komplett.\nPreis: 450€ VB</pre>" in text

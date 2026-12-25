@@ -16,7 +16,10 @@ vi.mock("../api/client", () => ({
     salesCockpit: vi.fn(),
     listInventory: vi.fn(),
     prepareListing: vi.fn(),
+    listPicks: vi.fn(),
+    shipInventory: vi.fn(),
     sellInventory: vi.fn(),
+    updateInventory: vi.fn(),
     catalogStatus: vi.fn(),
     addOfficialImage: vi.fn(),
     inventoryPhotoUrl: (itemId, photoId) => `/api/inventory/${itemId}/photos/${photoId}`,
@@ -34,7 +37,7 @@ const bagger = makeItem({ id: 1, set_number: "42055", set_name: "Schaufelradbagg
 const festung = makeItem({ id: 2, set_number: "75251", set_name: "Festung", photos: [photo(2)] });
 const kranOhneFoto = makeItem({ id: 3, set_number: "42009", set_name: "Kran" });
 const fertig = makeItem({ id: 4, set_number: "31109", set_name: "Piratenschiff", photos: [photo(4)], listings: [draft(93)] });
-const radio = makeItem({ id: 5, item_type: "GENERIC", set_number: null, product_group: "Elektronik", set_name: "Radio" });
+const radio = makeItem({ id: 5, item_type: "GENERIC", set_number: null, product_group: "Elektronik", set_name: "Radio", location_box: null, storage_location: "Dachboden" });
 
 const candidate = (item, price) => ({
   item_id: item.id,
@@ -42,12 +45,13 @@ const candidate = (item, price) => ({
   set_name: item.set_name,
   suggested_price: price,
   photo_count: item.photos.length,
-  storage_location: null,
+  location: "B01",
 });
 
 const cockpit = (candidates) => ({
   lego_holding: 4,
   lego_without_photo: 1,
+  without_location: 1,
   drafts_ready: 1,
   posting_today: { posted: 0, started: 0, max_per_day: 3, waiting_approval: 0, queued: 0, failed: 0, block: null },
   candidates,
@@ -73,6 +77,7 @@ beforeEach(() => {
   api.listProductGroups.mockResolvedValue(["Elektronik", "Lego"]);
   api.portfolioSummary.mockResolvedValue(null);
   api.goalProgress.mockResolvedValue(null);
+  api.listPicks.mockResolvedValue([]);
   api.salesCockpit.mockResolvedValue(cockpit([candidate(bagger, 449), candidate(festung, 239)]));
   api.listInventory.mockImplementation(async ({ item_type } = {}) =>
     [bagger, festung, kranOhneFoto, fertig, radio].filter((item) => !item_type || item.item_type === item_type),
@@ -205,5 +210,50 @@ describe("Inventar-Seite", () => {
     await waitFor(() => expect(within(list).queryByText("Schaufelradbagger")).not.toBeInTheDocument());
     expect(within(list).getByText("Festung")).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Listings" })).toHaveTextContent("Schaufelradbagger");
+  });
+
+  it("zeigt nach dem Verkauf die Pickzeile und gibt den Platz beim Versand frei", async () => {
+    const pick = {
+      id: 1, sku: "L-0001", set_number: "42055", set_name: "Schaufelradbagger", quantity: 1,
+      location_box: "B03", location_slot: "2", storage_location: null, sell_platform: "Kleinanzeigen", sell_date: "2026-12-23",
+    };
+    api.sellInventory.mockResolvedValue({ ...bagger, listings: [] });
+    api.shipInventory.mockResolvedValue({ status: "shipped", id: 1 });
+    renderPage();
+    await screen.findByText("Schaufelradbagger", { selector: "h3" });
+    expect(screen.queryByRole("region", { name: /noch zu verschicken/ })).not.toBeInTheDocument();
+
+    api.listPicks.mockResolvedValue([pick]);
+    await userEvent.click(screen.getAllByRole("button", { name: /^Verkaufen/ })[0]);
+    await userEvent.click(screen.getByRole("menuitem", { name: "Als verkauft markieren" }));
+    await userEvent.type(await screen.findByRole("spinbutton"), "400");
+    await userEvent.click(screen.getByRole("button", { name: "Verkauft" }));
+
+    const region = await screen.findByRole("region", { name: /noch zu verschicken/ });
+    expect(region).toHaveTextContent("L-000142055 Schaufelradbagger · KleinanzeigenB03/2");
+
+    api.listPicks.mockResolvedValue([]);
+    await userEvent.click(within(region).getByRole("button", { name: "Verschickt: L-0001 Schaufelradbagger" }));
+    expect(api.shipInventory).toHaveBeenCalledWith(1);
+    await waitFor(() => expect(region).not.toBeInTheDocument());
+    expect(await screen.findByText("L-0001 verschickt, B03/2 ist frei")).toBeInTheDocument();
+  });
+
+  it("filtert Posten ohne Kiste aus dem Kopf und traegt sie im Dialog nach", async () => {
+    api.updateInventory.mockResolvedValue({});
+    renderPage();
+    await userEvent.click(await screen.findByRole("button", { name: /^ohne Kiste/ }));
+    await waitFor(() => expect(visibleNames()).toEqual(["Radio"]));
+    expect(screen.getByText("Kiste fehlt")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /Bearbeiten/ }));
+    expect(screen.getByText(/Bisher notiert: Dachboden/)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Kiste"), "b3");
+    await userEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    expect(api.updateInventory).toHaveBeenCalledWith(
+      5,
+      expect.objectContaining({ location_box: "b3", location_slot: null }),
+    );
+    expect(api.updateInventory.mock.calls[0][1]).not.toHaveProperty("storage_location");
   });
 });

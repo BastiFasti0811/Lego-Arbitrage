@@ -6,6 +6,7 @@ import SalesCockpit from "./SalesCockpit";
 const cockpit = (overrides = {}) => ({
   lego_holding: 49,
   lego_without_photo: 42,
+  without_location: 12,
   drafts_ready: 4,
   posting_today: {
     posted: 2,
@@ -17,8 +18,8 @@ const cockpit = (overrides = {}) => ({
     block: null,
   },
   candidates: [
-    { item_id: 7, set_number: "42055", set_name: "Schaufelradbagger", suggested_price: 449, photo_count: 3, storage_location: "Kiste 3" },
-    { item_id: 8, set_number: "75251", set_name: "Darth Vaders Festung", suggested_price: 239, photo_count: 1, storage_location: null },
+    { item_id: 7, set_number: "42055", set_name: "Schaufelradbagger", suggested_price: 449, photo_count: 3, location: "B03/2" },
+    { item_id: 8, set_number: "75251", set_name: "Darth Vaders Festung", suggested_price: 239, photo_count: 1, location: "B01" },
   ],
   ...overrides,
 });
@@ -55,6 +56,7 @@ describe("SalesCockpit", () => {
     const list = screen.getByRole("list", { name: /zum Inserieren/ });
     expect(within(list).getAllByRole("listitem")).toHaveLength(2);
     expect(within(list).getByText("Schaufelradbagger")).toBeInTheDocument();
+    expect(within(list).getByText(/B03\/2/)).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Inserat vorbereiten: 42055 Schaufelradbagger" }));
     expect(onPrepare).toHaveBeenCalledWith(expect.objectContaining({ item_id: 7 }));

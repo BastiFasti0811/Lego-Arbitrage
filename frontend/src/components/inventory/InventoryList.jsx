@@ -10,6 +10,7 @@ import {
   BOX_ICON,
   formatMoney,
   LINK_ICON,
+  locationLabel,
   MAX_PREVIEW_PHOTOS,
   PHOTO_ICON,
   profitColor,
@@ -189,6 +190,7 @@ export default function InventoryList({
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 mb-1">
                     <span className="text-lego-yellow font-[family-name:var(--font-mono)] text-sm font-semibold">{item.set_number ?? item.product_group}</span>
+                    {item.sku && <span className="text-text-secondary font-[family-name:var(--font-mono)] text-xs">{item.sku}</span>}
                     {item.quantity > 1 && <span className="bg-lego-blue/20 text-lego-blue text-xs px-1.5 py-0.5 rounded font-[family-name:var(--font-mono)] font-bold">x{item.quantity}</span>}
                     {ownPhotos(item).length > 0 && <span className="bg-lego-blue/10 text-lego-blue text-xs px-2 py-0.5 rounded-full">{PHOTO_ICON} {ownPhotos(item).length}</span>}
                     {item.sell_signal_active && <span className="bg-sell-signal/20 text-sell-signal text-xs px-2 py-0.5 rounded-full animate-pulse font-medium">SELL</span>}
@@ -198,7 +200,8 @@ export default function InventoryList({
                     <span>Gekauft: {new Date(item.buy_date).toLocaleDateString("de-DE")}</span>
                     <span>{item.holding_days} Tage</span>
                     {item.buy_platform && <span>{item.buy_platform}</span>}
-                    {item.storage_location && <span>{BOX_ICON} {item.storage_location}</span>}
+                    {locationLabel(item) && <span>{BOX_ICON} {locationLabel(item)}</span>}
+                    {!item.location_box && <span className="text-no-go">Kiste fehlt</span>}
                     {item.buy_url && <a href={item.buy_url} target="_blank" rel="noreferrer" className="text-lego-yellow hover:text-lego-yellow/80 transition-colors">Original-Link</a>}
                     {item.image_url && <a href={item.image_url} target="_blank" rel="noreferrer" className="text-lego-blue hover:text-lego-blue/80 transition-colors">Externer Foto-Link</a>}
                     {referenceLinks(item).map((link) => (

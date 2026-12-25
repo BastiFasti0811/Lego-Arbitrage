@@ -3,9 +3,11 @@
 from datetime import date, datetime
 from enum import StrEnum
 
-from sqlalchemy import Boolean, Date, DateTime, Float, Index, Integer, String, Text
+from sqlalchemy import Boolean, Date, DateTime, Float, Index, Integer, String, Text, event, update
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm.attributes import set_committed_value
 
+from app.domain.stock_location import BOX_MAX_LENGTH, SLOT_MAX_LENGTH, sku_for
 from app.models.base import Base
 
 
@@ -32,7 +34,12 @@ class InventoryItem(Base):
     __table_args__ = (
         Index("ix_inventory_status", "status"),
         Index("ix_inventory_set_number", "set_number"),
+        Index("uq_inventory_sku", "sku", unique=True),
     )
+
+    # Interne SKU "L-0042", beim Anlegen vergeben (_assign_sku) und danach fest.
+    # NULL nur bei Zeilen, die Code von vor der Migration angelegt hat.
+    sku: Mapped[str | None] = mapped_column(String(20))
 
     # Purchase info
     # GENERIC-Artikel haben keine Set-Nummer; LEGO-Anlage erzwingt sie im Schema.
@@ -61,8 +68,10 @@ class InventoryItem(Base):
     condition: Mapped[str] = mapped_column(String(20), default="NEW_SEALED")
     quantity: Mapped[int] = mapped_column(Integer, default=1)
     notes: Mapped[str | None] = mapped_column(Text)
-    # Freitext, z. B. "Dachboden Kiste 3" -- damit ein Posten beim Verkauf
-    # wiederzufinden ist, ohne die ganze Sammlung durchzusuchen.
+    # Lagerort: Kiste (z. B. "B03") und optional Beutel/Fach. Ohne Kiste kein Listing.
+    location_box: Mapped[str | None] = mapped_column(String(BOX_MAX_LENGTH))
+    location_slot: Mapped[str | None] = mapped_column(String(SLOT_MAX_LENGTH))
+    # Frueherer Freitext-Lagerort, nur noch Hinweis, solange keine Kiste eingetragen ist.
     storage_location: Mapped[str | None] = mapped_column(String(200))
 
     # Current valuation (auto-updated by Celery)
@@ -87,6 +96,9 @@ class InventoryItem(Base):
     sell_platform: Mapped[str | None] = mapped_column(String(100))
     realized_profit: Mapped[float | None] = mapped_column(Float)
     realized_roi_percent: Mapped[float | None] = mapped_column(Float)
+    # Pickzeile: offen vom Verkauf bis zum Versand (app.services.picking).
+    pick_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    shipped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     photos: Mapped[list["InventoryPhoto"]] = relationship(
         back_populates="item",
         lazy="selectin",
@@ -102,6 +114,15 @@ class InventoryItem(Base):
 
     def __repr__(self) -> str:
         return f"<InventoryItem {self.set_number} '{self.set_name}' {self.status}>"
+
+
+@event.listens_for(InventoryItem, "after_insert")
+def _assign_sku(_mapper, connection, item: InventoryItem) -> None:
+    """Jeder Weg ins Inventar (App, Import, Teilen) bekommt so seine SKU."""
+    if item.sku is None:
+        sku = sku_for(item.id)
+        connection.execute(update(InventoryItem.__table__).where(InventoryItem.id == item.id).values(sku=sku))
+        set_committed_value(item, "sku", sku)
 
 
 from app.models.inventory_photo import InventoryPhoto  # noqa: E402

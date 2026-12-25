@@ -218,11 +218,22 @@ async def test_manifest_item_can_carry_purchase_history_and_storage_location(tmp
 
 
 @pytest.mark.asyncio
+async def test_manifest_accepts_numbers_as_box_and_slot(tmp_path, db):
+    source = _manifest(tmp_path, [_generic(location_box=3, location_slot=2)])
+
+    await import_inventory.run(source, db, apply=True)
+
+    item = (await _items(db))[0]
+    assert (item.location_box, item.location_slot) == ("B03", "2")
+
+
+@pytest.mark.asyncio
 async def test_active_listing_from_manifest_keeps_url_and_price(tmp_path, db):
     source = _manifest(
         tmp_path,
         [
             _generic(
+                location_box="b3",
                 listings=[
                     {
                         "platform": "EBAY",
@@ -355,7 +366,7 @@ async def test_two_listings_on_the_same_platform_abort_before_writing(tmp_path, 
 async def test_active_listing_activates_an_open_draft(tmp_path, db):
     draft = _manifest(
         tmp_path / "erst",
-        [_generic(listings=[{"platform": "KLEINANZEIGEN", "status": "DRAFT", "title": "T"}])],
+        [_generic(location_box="B03", listings=[{"platform": "KLEINANZEIGEN", "status": "DRAFT", "title": "T"}])],
     )
     await import_inventory.run(draft, db, apply=True)
 
@@ -402,6 +413,8 @@ async def test_active_listing_activates_an_open_draft(tmp_path, db):
             id="listing-url-ohne-http",
         ),
         pytest.param({"buy_url": "javascript:alert(1)"}, id="original-link-ohne-http"),
+        pytest.param({"location_box": [3]}, id="kiste-als-liste"),
+        pytest.param({"location_box": "B03", "location_slot": True}, id="fach-als-bool"),
     ],
 )
 async def test_bad_manifest_values_abort_before_writing(tmp_path, db, item):

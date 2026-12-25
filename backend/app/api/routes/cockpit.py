@@ -31,12 +31,13 @@ class CandidateResponse(BaseModel):
     set_name: str
     suggested_price: float
     photo_count: int
-    storage_location: str | None
+    location: str | None
 
 
 class SalesCockpitResponse(BaseModel):
     lego_holding: int
     lego_without_photo: int
+    without_location: int
     drafts_ready: int
     posting_today: PostingTodayResponse
     candidates: list[CandidateResponse]
@@ -46,6 +47,7 @@ def to_response(cockpit: SalesCockpit) -> SalesCockpitResponse:
     return SalesCockpitResponse(
         lego_holding=cockpit.lego_holding,
         lego_without_photo=cockpit.lego_without_photo,
+        without_location=cockpit.without_location,
         drafts_ready=cockpit.drafts_ready,
         posting_today=PostingTodayResponse(**vars(cockpit.posting_today)),
         candidates=[CandidateResponse(**vars(c)) for c in cockpit.candidates],

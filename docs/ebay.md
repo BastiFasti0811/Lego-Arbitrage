@@ -7,7 +7,7 @@ Entscheidung und Grenzen: [ADR 0002, Nachtrag 2026-11-02](adr/0002-kein-automati
 | Schritt | Aufruf | Wann |
 |---|---|---|
 | Fotos hochladen | Media API `createImageFromFile` | beim Einstellen; unsere Fotos sind nicht öffentlich, eBay braucht EPS-Adressen |
-| Artikel anlegen | `createOrReplaceInventoryItem` (SKU `LA-S-<item>-<listing>`, Produktion `LA-P-…`) | beim Einstellen |
+| Artikel anlegen | `createOrReplaceInventoryItem` (SKU `<interne SKU>-S-<listing>`, z. B. `L-0042-S-17`; Produktion `L-0042-P-17`) | beim Einstellen |
 | Angebot anlegen/aktualisieren | `createOffer` / `updateOffer`, Festpreis, EBAY_DE, Kategorie 19006 | beim Einstellen |
 | Veröffentlichen | `publishOffer` → Listing ACTIVE, URL, Schmerzgrenze 70 % | beim Einstellen |
 | Preis ändern | `bulkUpdatePriceQuantity`, höchstens 250 je Angebot in 24 Stunden | Preis im aktiven Listing ändern oder Preisvorschlag übernehmen |

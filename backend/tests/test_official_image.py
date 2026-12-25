@@ -95,7 +95,8 @@ async def client(sessions, storage):
 
 
 async def _item(sessions, storage, *, own=2, condition="NEW_SEALED", **fields) -> int:
-    values = {"item_type": "LEGO", "set_number": "75192", "set_name": "Millennium Falcon", **fields}
+    values = {"item_type": "LEGO", "set_number": "75192", "set_name": "Millennium Falcon",
+              "location_box": "B01", **fields}
     photos = [InventoryPhoto(filename=f"own{n}.jpg", content_type="image/jpeg", sort_order=n) for n in range(own)]
     async with sessions() as session:
         item = InventoryItem(

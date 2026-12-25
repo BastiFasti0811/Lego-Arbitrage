@@ -12,7 +12,8 @@ import InventoryList from "../components/inventory/InventoryList";
 import {
   createLocalPhotoEntries,
   emptyAddForm,
-  normalizeLocation,
+  locationKey,
+  locationLabel,
   revokeLocalPhotoEntries,
 } from "../components/inventory/inventoryFormat";
 import { useToast } from "../components/toastContext";
@@ -51,6 +52,7 @@ export default function Inventar() {
   const [groupFilter, setGroupFilter] = useState("");
   const [listingFilter, setListingFilter] = useState("");
   const [photoFilter, setPhotoFilter] = useState("");
+  const [locationFilter, setLocationFilter] = useState("");
   const [search, setSearch] = useState("");
   const [preparingId, setPreparingId] = useState(null);
   const [addPhotoEntries, setAddPhotoEntries] = useState([]);
@@ -278,7 +280,8 @@ export default function Inventar() {
       condition: item.condition,
       quantity: String(item.quantity || 1),
       notes: item.notes || "",
-      storage_location: item.storage_location || "",
+      location_box: item.location_box || "",
+      location_slot: item.location_slot || "",
     });
   };
 
@@ -306,7 +309,8 @@ export default function Inventar() {
         condition: editForm.condition,
         quantity: parseInt(editForm.quantity || "1", 10),
         notes: editForm.notes || null,
-        storage_location: editForm.storage_location || null,
+        location_box: editForm.location_box || null,
+        location_slot: editForm.location_slot || null,
       },
       photoFiles: editPhotoEntries.map((entry) => entry.file),
       deletedPhotoIds: editRemovedPhotoIds,
@@ -323,39 +327,40 @@ export default function Inventar() {
       buy_url: addForm.buy_url || null,
       image_url: addForm.image_url || null,
       notes: addForm.notes || null,
-      storage_location: addForm.storage_location || null,
+      location_box: addForm.location_box || null,
+      location_slot: addForm.location_slot || null,
       photoFiles: addPhotoEntries.map((entry) => entry.file),
     });
   };
 
   // "Menge erhoehen" trifft bevorzugt die Dublette am eingegebenen Lagerort,
   // sonst eine ohne Lagerort (der Ort wird dann nachgetragen), sonst die neueste.
-  // Verglichen wird ohne Rand-Leerzeichen und ohne Gross-/Kleinschreibung.
-  const enteredStorageLocation = addForm.storage_location.trim();
-  const enteredLocationKey = normalizeLocation(enteredStorageLocation);
+  // Verglichen wird die vereinheitlichte Kiste samt Fach ("kiste 3" = "B03").
+  const enteredLocationKey = locationKey(addForm);
   const duplicateTarget =
     duplicates.length === 0
       ? null
-      : (enteredLocationKey && duplicates.find((d) => normalizeLocation(d.storage_location) === enteredLocationKey)) ||
-        (enteredLocationKey && duplicates.find((d) => !normalizeLocation(d.storage_location))) ||
+      : (enteredLocationKey && duplicates.find((d) => locationKey(d) === enteredLocationKey)) ||
+        (enteredLocationKey && duplicates.find((d) => !locationKey(d))) ||
         duplicates[0];
   // Der Zielposten liegt woanders: sein Lagerort bleibt, das muss der Hinweis sagen.
   const addStorageLocationConflict =
     !!duplicateTarget &&
     enteredLocationKey !== "" &&
-    normalizeLocation(duplicateTarget.storage_location) !== "" &&
-    normalizeLocation(duplicateTarget.storage_location) !== enteredLocationKey;
+    locationKey(duplicateTarget) !== "" &&
+    locationKey(duplicateTarget) !== enteredLocationKey;
 
-  const visibleItems = filterInventory(items, { listingFilter, photoFilter, search });
-  const filtersActive = listingFilter !== "" || photoFilter !== "" || search.trim() !== "";
+  const visibleItems = filterInventory(items, { listingFilter, photoFilter, locationFilter, search });
+  const filtersActive = listingFilter !== "" || photoFilter !== "" || locationFilter !== "" || search.trim() !== "";
 
   // Sprung aus dem Cockpit: alle Filter neu setzen, sonst zeigt die Liste
   // weniger Posten als die Kachel zaehlt (Review #54).
-  const showOnly = ({ type = "", photo = "", listing = "" }) => {
+  const showOnly = ({ type = "", photo = "", listing = "", location = "" }) => {
     setTypeFilter(type);
     setGroupFilter("");
     setListingFilter(listing);
     setPhotoFilter(photo);
+    setLocationFilter(location);
     setSearch("");
   };
 
@@ -386,6 +391,7 @@ export default function Inventar() {
         onGooglePhotos={() => setGooglePhotos({ result: null })}
         onAdd={openAddModal}
         onShowWithoutPhoto={() => showOnly({ type: "LEGO", photo: "without" })}
+        onShowWithoutLocation={() => showOnly({ location: "without" })}
         onShowReady={() => showOnly({ listing: "ready" })}
         onPrepareCandidate={prepareCandidate}
         preparingId={preparingId}
@@ -400,6 +406,8 @@ export default function Inventar() {
         setListingFilter={setListingFilter}
         photoFilter={photoFilter}
         setPhotoFilter={setPhotoFilter}
+        locationFilter={locationFilter}
+        setLocationFilter={setLocationFilter}
         search={search}
         setSearch={setSearch}
         productGroups={productGroups}
@@ -412,7 +420,7 @@ export default function Inventar() {
         visibleItems={visibleItems}
         isLoading={isLoading}
         filtersActive={filtersActive}
-        onResetFilters={() => { setListingFilter(""); setPhotoFilter(""); setSearch(""); }}
+        onResetFilters={() => { setListingFilter(""); setPhotoFilter(""); setLocationFilter(""); setSearch(""); }}
         onEdit={openEdit}
         onPrepared={(item) => {
           queryClient.invalidateQueries({ queryKey: ["inventory"] });
@@ -477,7 +485,7 @@ export default function Inventar() {
           setDuplicates={setDuplicates}
           duplicateTarget={duplicateTarget}
           addStorageLocationConflict={addStorageLocationConflict}
-          enteredStorageLocation={enteredStorageLocation}
+          enteredLocation={locationLabel(addForm)}
           addPhotoEntries={addPhotoEntries}
           appendAddPhotos={appendAddPhotos}
           setAddPhotoEntries={setAddPhotoEntries}

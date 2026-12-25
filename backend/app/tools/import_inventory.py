@@ -31,6 +31,8 @@ from app.api.routes.inventory import (
     InventoryAdd,
     InventoryPhotoUpload,
     InventoryPhotoUploadRequest,
+    LocationBox,
+    LocationSlot,
     StorageLocation,
     _get_item,
     add_inventory_item,
@@ -109,7 +111,10 @@ class ManifestItem(BaseModel):
     buy_shipping: float = 0.0
     buy_platform: str | None = Field(default=None, max_length=100)
     buy_url: str | None = None
-    # Gleicher Typ wie in der API: erst trimmen, dann gegen die 200 pruefen.
+    # Gleiche Typen wie in der API. `storage_location` ist der fruehere Freitext:
+    # "Kiste 3, Fach 2" wird zerlegt, anderes bleibt Hinweis und ersetzt die Kiste nicht.
+    location_box: LocationBox = None
+    location_slot: LocationSlot = None
     storage_location: StorageLocation = None
     notes: str = ""
     photos: list[str] = []
@@ -242,6 +247,8 @@ def _prepare(source: Path, manifest: Manifest) -> list[tuple[ManifestItem, Inven
                 buy_shipping=item.buy_shipping,
                 buy_platform=item.buy_platform,
                 buy_url=item.buy_url,
+                location_box=item.location_box,
+                location_slot=item.location_slot,
                 storage_location=item.storage_location,
                 condition=item.condition,
                 quantity=item.quantity,
@@ -267,6 +274,27 @@ async def _existing_item_id(session, mark: str, key: str) -> int | None:
     return ids[0] if ids else None
 
 
+def _is_live(item: InventoryItem, platform: str) -> bool:
+    return any(x.platform == platform and x.status in _ACTIVATABLE for x in item.listings)
+
+
+async def _check_locations(session, mark: str, prepared: list[tuple[ManifestItem, InventoryAdd]]) -> None:
+    """Neue aktive Anzeigen brauchen eine Kiste (create_listing lehnt sonst ab) --
+    vor dem ersten Schreiben, nicht mitten im Lauf. Entwuerfe duerfen ohne."""
+    for item, add in prepared:
+        active = [x for x in item.listings if x.status == ListingStatus.ACTIVE.value]
+        if not active:
+            continue
+        item_id = await _existing_item_id(session, mark, item.key)
+        if item_id is None:
+            if add.location_box is None:
+                raise ManifestError(f"{item.key}: aktives Listing ohne Lagerort, location_box fehlt")
+            continue
+        stored = await _get_item(item_id, session)
+        if stored.location_box is None and not all(_is_live(stored, x.platform) for x in active):
+            raise ManifestError(f"{item.key}: Posten {stored.sku or item_id} hat keine Kiste, erst eintragen")
+
+
 def _draft_listing(item_id: int, listing: ManifestListing) -> Listing:
     return Listing(
         item_id=item_id,
@@ -285,6 +313,7 @@ def _draft_listing(item_id: int, listing: ManifestListing) -> Listing:
 async def run(source: Path, session, *, apply: bool) -> Summary:
     manifest = load_manifest(source)
     prepared = _prepare(source, manifest)
+    await _check_locations(session, manifest.mark, prepared)
     summary = Summary()
 
     for item, add in prepared:

@@ -34,7 +34,7 @@ function postingHint(today) {
   return parts.join(" · ");
 }
 
-function NextCandidates({ candidates, withoutPhoto, onPrepare, preparingId }) {
+function NextCandidates({ candidates, withoutPhoto, withoutLocation, onPrepare, preparingId }) {
   return (
     <div className="mt-4 pt-3 border-t border-border/50">
       <h2 id="next-candidates-heading" className="text-text-muted text-xs uppercase tracking-wider mb-2">
@@ -42,7 +42,8 @@ function NextCandidates({ candidates, withoutPhoto, onPrepare, preparingId }) {
       </h2>
       {candidates.length === 0 ? (
         <p className="text-text-secondary text-sm">
-          Kein Lego-Posten mit Foto ohne Entwurf.
+          Kein Lego-Posten mit Foto und Kiste ohne Entwurf.
+          {withoutLocation > 0 && ` Zuerst Kiste eintragen: ${withoutLocation} Posten ohne Lagerort.`}
           {withoutPhoto > 0 && ` Als Nächstes fotografieren: ${withoutPhoto} ohne Foto.`}
         </p>
       ) : (
@@ -55,7 +56,7 @@ function NextCandidates({ candidates, withoutPhoto, onPrepare, preparingId }) {
               <span className="text-text-primary text-sm flex-1 min-w-[10rem] truncate">{candidate.set_name}</span>
               <span className="text-text-muted text-xs">
                 {PHOTO_ICON} {candidate.photo_count}
-                {candidate.storage_location ? ` · ${candidate.storage_location}` : ""}
+                {candidate.location ? ` · ${candidate.location}` : ""}
               </span>
               <span className="font-[family-name:var(--font-mono)] text-sm text-text-primary">
                 {formatMoney(candidate.suggested_price)}
@@ -77,7 +78,7 @@ function NextCandidates({ candidates, withoutPhoto, onPrepare, preparingId }) {
   );
 }
 
-export default function SalesCockpit({ cockpit, onShowWithoutPhoto, onShowReady, onPrepare, preparingId = null }) {
+export default function SalesCockpit({ cockpit, onShowWithoutPhoto, onShowWithoutLocation, onShowReady, onPrepare, preparingId = null }) {
   if (!cockpit) return null;
   const today = cockpit.posting_today;
   return (
@@ -91,9 +92,16 @@ export default function SalesCockpit({ cockpit, onShowWithoutPhoto, onShowReady,
           title="Lego ohne Foto in der Liste zeigen"
         />
         <CockpitNumber
+          label="ohne Kiste"
+          value={cockpit.without_location}
+          hint="nicht inserierbar"
+          onClick={onShowWithoutLocation}
+          title="Posten ohne Kiste in der Liste zeigen"
+        />
+        <CockpitNumber
           label="Entwürfe bereit"
           value={cockpit.drafts_ready}
-          hint="mit Foto und Preis"
+          hint="mit Foto, Preis und Kiste"
           onClick={onShowReady}
           title="Entwürfe bereit zum Einstellen in der Liste zeigen"
         />
@@ -107,6 +115,7 @@ export default function SalesCockpit({ cockpit, onShowWithoutPhoto, onShowReady,
       <NextCandidates
         candidates={cockpit.candidates}
         withoutPhoto={cockpit.lego_without_photo}
+        withoutLocation={cockpit.without_location}
         onPrepare={onPrepare}
         preparingId={preparingId}
       />

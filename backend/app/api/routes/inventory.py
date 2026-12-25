@@ -23,6 +23,15 @@ from app.api.routes.listings import ListingResponse, open_listing_responses
 from app.config import settings
 from app.domain.market_freshness import is_market_price_stale
 from app.domain.photos import PhotoKind, is_official, official_photo, own_photos
+from app.domain.stock_location import (
+    BOX_MAX_LENGTH,
+    SLOT_MAX_LENGTH,
+    location_input,
+    normalize_box,
+    normalize_slot,
+    parse_free_text,
+    sku_for,
+)
 from app.engine.market_consensus import PriceBasis
 from app.engine.roi_calculator import calculate_realized_sale
 from app.models import AnalysisHistoryEntry, DealFeedback, LegoSet, get_session
@@ -55,6 +64,7 @@ from app.services.catalog import (
 from app.services.ebay_listing import is_api_listing
 from app.services.goal_progress import lego_listing_counts
 from app.services.official_image import fetch_official_image, sync_image_note
+from app.services.picking import request_pick
 from app.tasks.celery_app import celery_app
 
 logger = structlog.get_logger()
@@ -86,6 +96,15 @@ def _blank_to_none(value):
 # einem 500. Die Grenzen hier spiegeln app/models/inventory.py, damit zu lange
 # Eingaben als 422 zurueckkommen. SQLite in den Tests prueft das nicht.
 StorageLocation = Annotated[Annotated[str, Field(max_length=200)] | None, BeforeValidator(_blank_to_none)]
+# Erst vereinheitlichen ("Kiste 3" -> "B03"), dann gegen die Laenge pruefen.
+LocationBox = Annotated[
+    Annotated[str, Field(max_length=BOX_MAX_LENGTH)] | None,
+    BeforeValidator(lambda value: normalize_box(location_input(value))),
+]
+LocationSlot = Annotated[
+    Annotated[str, Field(max_length=SLOT_MAX_LENGTH)] | None,
+    BeforeValidator(lambda value: normalize_slot(location_input(value))),
+]
 
 
 class InventoryPhotoUpload(BaseModel):
@@ -118,6 +137,9 @@ class InventoryAdd(BaseModel):
     condition: str = Field(default="NEW_SEALED", max_length=20)
     quantity: int = 1
     notes: str | None = None
+    location_box: LocationBox = None
+    location_slot: LocationSlot = None
+    # Frueherer Freitext; zaehlt nicht als Lagerort, wenn er sich nicht zerlegen laesst.
     storage_location: StorageLocation = None
 
     @model_validator(mode="after")
@@ -143,6 +165,8 @@ class InventoryAdd(BaseModel):
             value = getattr(self, field)
             if value is not None and len(value) > limit:
                 raise ValueError(f"{label} darf höchstens {limit} Zeichen haben")
+        if self.location_box is None and (parts := parse_free_text(self.storage_location)):
+            self.location_box, self.location_slot = parts
         return self
 
 
@@ -161,6 +185,9 @@ class InventoryUpdate(BaseModel):
     condition: str | None = Field(default=None, max_length=20)
     quantity: int | None = None
     notes: str | None = None
+    location_box: LocationBox = None
+    location_slot: LocationSlot = None
+    # Frueherer Freitext; zaehlt nicht als Lagerort, wenn er sich nicht zerlegen laesst.
     storage_location: StorageLocation = None
 
     @model_validator(mode="after")
@@ -214,6 +241,9 @@ class InventoryResponse(BaseModel):
     condition: str
     quantity: int = 1
     notes: str | None
+    sku: str | None
+    location_box: str | None
+    location_slot: str | None
     storage_location: str | None
     photos: list[InventoryPhotoResponse] = []
     listings: list[ListingResponse] = []
@@ -305,6 +335,8 @@ class InventoryLookupResponse(BaseModel):
     buy_date: date
     buy_platform: str | None
     # Damit der Dubletten-Hinweis zeigt, wo das vorhandene Exemplar liegt.
+    location_box: str | None = None
+    location_slot: str | None = None
     storage_location: str | None = None
 
 
@@ -437,6 +469,8 @@ async def add_inventory_item(data: InventoryAdd, session: AsyncSession = Depends
         condition=data.condition,
         quantity=data.quantity,
         notes=data.notes,
+        location_box=data.location_box,
+        location_slot=data.location_slot,
         storage_location=data.storage_location,
         status=InventoryStatus.HOLDING.value,
     )
@@ -473,6 +507,7 @@ async def lookup_by_set_number(
             id=item.id, set_number=item.set_number, set_name=item.set_name,
             quantity=item.quantity or 1, buy_price=item.buy_price,
             buy_date=item.buy_date, buy_platform=item.buy_platform,
+            location_box=item.location_box, location_slot=item.location_slot,
             storage_location=item.storage_location,
         )
         for item in result.scalars().all()
@@ -783,6 +818,8 @@ async def update_inventory_item(
         )
     for key, value in data.model_dump(exclude_unset=True).items():
         setattr(item, key, value)
+    if item.sku is None:  # angelegt, waehrend beim Deploy noch der alte Code lief
+        item.sku = sku_for(item.id)
     if "condition" in data.model_fields_set:
         _sync_draft_notes(item)  # eBay zeigt das offizielle Bild nur bei neuer Ware
     if not await _hydrate_market_snapshot(item, session):
@@ -974,6 +1011,7 @@ async def mark_as_sold(
     item.sell_date = data.sell_date or date.today()
     item.sell_platform = data.sell_platform
     item.sell_signal_active = False
+    request_pick(item)
 
     remaining_open = close_sold_listing(item, data.sell_platform)
     if remaining_open:
@@ -1062,6 +1100,8 @@ async def split_inventory_item(item_id: int, data: SplitRequest, session: AsyncS
         condition=item.condition,
         quantity=data.split_quantity,
         notes=item.notes,
+        location_box=item.location_box,
+        location_slot=item.location_slot,
         storage_location=item.storage_location,
         status=item.status,
         current_market_price=item.current_market_price,
@@ -1464,6 +1504,9 @@ def _to_response(item: InventoryItem) -> InventoryResponse:
         condition=item.condition,
         quantity=item.quantity or 1,
         notes=item.notes,
+        sku=item.sku,
+        location_box=item.location_box,
+        location_slot=item.location_slot,
         storage_location=item.storage_location,
         photos=[_to_photo_response(photo) for photo in item.photos],
         listings=open_listing_responses(item),
