@@ -14,6 +14,7 @@ from app.api.routes import (
     analysis,
     auctions,
     auth,
+    catalog,
     cockpit,
     feedback,
     goals,
@@ -147,6 +148,7 @@ async def auth_middleware(request: Request, call_next):
 
 # ── Routes ───────────────────────────────────────────────
 app.include_router(auth.router, prefix="/api/auth", tags=["Auth"])
+app.include_router(catalog.router, prefix="/api/catalog", tags=["Catalog"])
 app.include_router(sets.router, prefix="/api/sets", tags=["Sets"])
 app.include_router(analysis.router, prefix="/api/analysis", tags=["Analysis"])
 app.include_router(auctions.router, prefix="/api/auctions", tags=["Auctions"])

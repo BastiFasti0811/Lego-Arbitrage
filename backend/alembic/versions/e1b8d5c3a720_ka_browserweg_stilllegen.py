@@ -10,7 +10,7 @@ Wartende Auftraege werden CANCELLED, damit auch ein zurueckgerollter Code nichts
 mehr einstellt. Laeuft gerade einer (IN_PROGRESS), bricht die Migration ab.
 
 Revision ID: e1b8d5c3a720
-Revises: c8e4f1a6d3b9
+Revises: a4d7c1e9f328
 """
 
 import sqlalchemy as sa
@@ -18,7 +18,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "e1b8d5c3a720"
-down_revision = "c8e4f1a6d3b9"
+down_revision = "a4d7c1e9f328"
 branch_labels = None
 depends_on = None
 

@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.photos import own_photos
 from app.models.inventory import InventoryItem, InventoryItemType, InventoryStatus
 from app.models.listing import OPEN_LISTING_STATUSES, ListingPlatform, ListingStatus
 from app.services.ka_handover import missing_parts
@@ -35,7 +36,7 @@ _RUNNING = (ListingStatus.ACTIVE.value, ListingStatus.PAUSED.value)
 
 
 def has_photo(item) -> bool:
-    return bool(item.photos)
+    return bool(own_photos(item))
 
 
 def is_running(item) -> bool:
@@ -90,7 +91,7 @@ def pick_candidates(items, limit: int = CANDIDATE_COUNT) -> list[Candidate]:
             set_number=item.set_number,
             set_name=item.set_name,
             suggested_price=round(price, 2),
-            photo_count=len(item.photos),
+            photo_count=len(own_photos(item)),
             storage_location=item.storage_location,
         )
         for price, item in priced[:limit]

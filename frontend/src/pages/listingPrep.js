@@ -61,16 +61,36 @@ function photoExtension(photo) {
   return fromType ? fromType[1].replace("jpeg", "jpg") : "jpg";
 }
 
-// Laedt alle Fotos einzeln herunter, Titelbild zuerst. Chrome fragt beim
-// ersten Mal, ob die Seite mehrere Dateien laden darf.
-export function downloadPhotos(item) {
-  const photos = item.photos || [];
+// Das offizielle Set-Bild ist ein Zusatzbild und zaehlt nirgends als eigenes
+// Foto. Dieselben Regeln wie im Backend (app/domain/photos.py).
+export function isOfficialPhoto(photo) {
+  return photo.kind === "official";
+}
+
+export function ownPhotos(item) {
+  return (item.photos || []).filter((photo) => !isOfficialPhoto(photo));
+}
+
+// Bilder fuer die Anzeige: eigene zuerst, das offizielle zuletzt, nie allein.
+// eBay verbietet Standardbilder bei gebrauchten Artikeln.
+export function photosForListing(item, platform) {
+  const own = ownPhotos(item);
+  if (own.length === 0) return [];
+  if (platform === "EBAY" && !["NEW_SEALED", "NEW_OPEN_BOX"].includes(item.condition)) return own;
+  return [...own, ...item.photos.filter(isOfficialPhoto)];
+}
+
+// Laedt die Bilder der Anzeige einzeln herunter, Titelbild zuerst. Chrome fragt
+// beim ersten Mal, ob die Seite mehrere Dateien laden darf.
+export function downloadPhotos(item, platform) {
+  const photos = photosForListing(item, platform);
   const base = (item.set_number || item.set_name || `posten-${item.id}`).replace(/[^\w-]+/g, "_").slice(0, 40);
   photos.forEach((photo, index) => {
     setTimeout(() => {
       const link = document.createElement("a");
       link.href = api.inventoryPhotoUrl(item.id, photo.id);
-      link.download = `${base}-${index + 1}.${photoExtension(photo)}`;
+      const suffix = isOfficialPhoto(photo) ? "-offiziell" : "";
+      link.download = `${base}-${index + 1}${suffix}.${photoExtension(photo)}`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -102,10 +122,10 @@ export function hasDraft(item) {
   return (item.listings || []).some((x) => x.status === "DRAFT");
 }
 
-// Hochgeladene Fotos; ein externer Foto-Link zaehlt nicht, eingestellt wird
+// Eigene Fotos; externer Foto-Link und offizielles Bild zaehlen nicht, eingestellt wird
 // nur mit Foto (Backend: app.services.sales_cockpit).
 export function hasPhoto(item) {
-  return (item.photos || []).length > 0;
+  return ownPhotos(item).length > 0;
 }
 
 // Bereit zum Einstellen: Entwurf mit Preis und Foto, noch keine laufende

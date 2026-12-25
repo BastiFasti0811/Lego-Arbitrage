@@ -164,20 +164,21 @@ export default function Inventar() {
     },
   });
 
+  // Neue Fotoliste vom Server in Liste und offenen Bearbeiten-Dialog uebernehmen.
+  const applyPhotos = (itemId, photos) => {
+    queryClient.setQueryData(["inventory"], (current) => {
+      if (!Array.isArray(current)) return current;
+      return current.map((item) => (item.id === itemId ? { ...item, photos } : item));
+    });
+    setEditModal((prev) => (prev && prev.id === itemId ? { ...prev, photos } : prev));
+    queryClient.invalidateQueries({ queryKey: ["inventory"] });
+    // Der Server zieht den Bildhinweis in den Entwurfstexten nach.
+    queryClient.invalidateQueries({ queryKey: ["listings", itemId] });
+  };
+
   const makePrimaryPhotoMutation = useMutation({
     mutationFn: ({ itemId, photoId }) => api.makePrimaryInventoryPhoto(itemId, photoId),
-    onSuccess: (photos, variables) => {
-      queryClient.setQueryData(["inventory"], (current) => {
-        if (!Array.isArray(current)) return current;
-        return current.map((item) => (item.id === variables.itemId ? { ...item, photos } : item));
-      });
-      setEditModal((prev) => (
-        prev && prev.id === variables.itemId
-          ? { ...prev, photos }
-          : prev
-      ));
-      queryClient.invalidateQueries({ queryKey: ["inventory"] });
-    },
+    onSuccess: (photos, { itemId }) => applyPhotos(itemId, photos),
   });
 
   const editMutation = useMutation({
@@ -191,9 +192,10 @@ export default function Inventar() {
       }
       return updated;
     },
-    onSuccess: () => {
+    onSuccess: (_, { id }) => {
       closeEditModal();
       queryClient.invalidateQueries({ queryKey: ["inventory"] });
+      queryClient.invalidateQueries({ queryKey: ["listings", id] });
       queryClient.invalidateQueries({ queryKey: ["portfolio"] });
       queryClient.invalidateQueries({ queryKey: ["history"] });
     },
@@ -458,6 +460,7 @@ export default function Inventar() {
           editRemovedPhotoIds={editRemovedPhotoIds}
           setEditRemovedPhotoIds={setEditRemovedPhotoIds}
           makePrimaryPhotoMutation={makePrimaryPhotoMutation}
+          onPhotosChanged={(photos) => applyPhotos(editModal.id, photos)}
           editPhotoEntries={editPhotoEntries}
           appendEditPhotos={appendEditPhotos}
           removeLocalPhoto={removeLocalPhoto}

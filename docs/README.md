@@ -36,7 +36,7 @@ Liefert den Zielstand (inseriert/30, verkauft/15, Deals je Woche/3). Gezählt we
 - **Projekt-Memory** (AgentsRoom): lokaler Spiegel unter `.agentsroom/memory/INDEX.md`, schreiben nur über `memory_save`. Zuerst lesen: `agent-workflow`, `autopilot-nachtbetrieb`, `merge-und-deploy-regel`, `status-docs-drift-fast`.
 - **Backlog** (AgentsRoom): Tickets mit Befund, Schritten und Akzeptanzkriterien. Offene Arbeit steht dort, nicht in dieser Datei.
 - **Entscheidungen:** [adr/](adr/). ADR 0002: Kleinanzeigen von Hand mit Übergabepaket (22.12.), eBay per Sell API (02.11.).
-- **Betrieb und Infrastruktur:** [deploy.md](deploy.md), [infrastructure.md](infrastructure.md), [ebay.md](ebay.md).
+- **Betrieb und Infrastruktur:** [deploy.md](deploy.md), [infrastructure.md](infrastructure.md), [ebay.md](ebay.md), [rebrickable.md](rebrickable.md).
 - **Skills im Repo:** `.claude/skills/lego-eingang` (Fotos → Inventar).
 - **Pläne und Specs:** [plans/](plans/), [superpowers/](superpowers/). Historisch, nicht als Stand lesen.
 

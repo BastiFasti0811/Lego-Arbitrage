@@ -8,17 +8,15 @@ from pathlib import Path
 import structlog
 from PIL import Image, ImageOps
 
+from app.domain.photos import is_official, photos_for_listing
 from app.models.inventory import InventoryItem
+from app.models.listing import ListingPlatform
 
 logger = structlog.get_logger()
 
 MAX_PHOTOS = 10
 PHOTO_MAX_DIMENSION = 1600
 PHOTO_JPEG_QUALITY = 85
-
-
-def ordered_photos(item: InventoryItem) -> list:
-    return sorted(item.photos, key=lambda p: (p.sort_order or 0, p.id or 0))
 
 
 def _flatten(img: Image.Image) -> Image.Image:
@@ -31,7 +29,13 @@ def _flatten(img: Image.Image) -> Image.Image:
     return img.convert("RGB")
 
 
-def export_photos(item: InventoryItem, storage_root: Path, target_dir: Path) -> list[Path]:
+def export_photos(
+    item: InventoryItem,
+    storage_root: Path,
+    target_dir: Path,
+    *,
+    platform: str = ListingPlatform.KLEINANZEIGEN.value,
+) -> list[Path]:
     """Fotos in Anzeigen-Reihenfolge als 01.jpg, 02.jpg ... ablegen.
 
     Verkleinert und ohne Metadaten: in Handyfotos steckt der Aufnahmeort, und
@@ -40,9 +44,11 @@ def export_photos(item: InventoryItem, storage_root: Path, target_dir: Path) -> 
         shutil.rmtree(target_dir)
     target_dir.mkdir(parents=True)
     written: list[Path] = []
-    for photo in ordered_photos(item):
+    for photo in photos_for_listing(item, platform):
         if len(written) >= MAX_PHOTOS:
             break
+        if is_official(photo) and not written:
+            break  # Dateien der eigenen Fotos fehlen: nicht nur das offizielle Bild zeigen
         source = storage_root / str(item.id) / photo.filename
         if not source.exists():
             logger.warning("listing_photos.missing", item_id=item.id, photo=photo.filename)
