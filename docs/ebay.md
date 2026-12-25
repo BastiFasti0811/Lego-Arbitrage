@@ -11,7 +11,8 @@ Entscheidung und Grenzen: [ADR 0002, Nachtrag 2026-11-02](adr/0002-kein-automati
 | Angebot anlegen/aktualisieren | `createOffer` / `updateOffer`, Festpreis, EBAY_DE, Kategorie 19006 | beim Einstellen |
 | Veröffentlichen | `publishOffer` → Listing ACTIVE, URL, Schmerzgrenze 70 % | beim Einstellen |
 | Preis ändern | `bulkUpdatePriceQuantity` | Preis im aktiven Listing ändern oder Preisvorschlag übernehmen |
-| Beenden | `withdrawOffer` → Listing ENDED | Knopf „Beenden“, oder Posten anderswo verkauft |
+| Beenden | `withdrawOffer`, dann `getOrders` für dieses Angebot → Listing ENDED, bei gefundenem Verkauf SOLD | Knopf „Beenden“ |
+| Zurückziehen | `withdrawOffer` → Listing ENDED | Verkaufsabgleich, wenn der Posten anderswo verkauft ist |
 | Verkaufsabgleich | Fulfillment `getOrders` (nur lesend) | Celery alle 30 min (:07/:37) |
 
 Eingestellt wird nur auf Klick („In der eBay-Sandbox einstellen“ / „Auf eBay einstellen“ im eBay-Entwurf) oder per `ebay_setup publish`. Ohne Zugangsdaten zeigt die App keinen Knopf, und der Abgleich tut nichts.
@@ -80,7 +81,9 @@ Der Refresh-Token läuft nach 18 Monaten ab (eBay-Standard); dann A.6 bis A.9 wi
 
 - Nur Lego-Sets mit Setnummer und mindestens einem Foto. Sonstige Artikel bleiben beim Einstellen von Hand.
 - Teilverkäufe (Menge > 1, nur ein Teil verkauft) bucht der Abgleich nicht; er meldet sie einmal je neuer Bestellung per Telegram. Aufgeteilt wird in der App, nachdem das eBay-Angebot beendet ist.
-- Ein Posten mit laufendem eBay-Angebot lässt sich nicht teilen (409): eBay würde sonst weiter die alte Menge verkaufen. Ablauf: Angebot beenden, teilen, den Rest neu einstellen.
+- Ein Posten mit laufendem eBay-Angebot lässt sich nicht teilen, und seine Menge lässt sich nicht ändern (409): eBay würde sonst weiter die alte Menge verkaufen. Ablauf: Angebot beenden, teilen oder Menge ändern, den Rest neu einstellen. Kommt ein weiteres Stück dazu, als eigenen Posten anlegen („Trotzdem neu anlegen“).
+- „Beenden“ gleicht die Bestellungen des Angebots sofort ab: Ein Vollverkauf wird gebucht, ein Teilverkauf gemeldet, jeweils in der App und per Telegram. Lassen sich die Bestellungen nicht abfragen, bleibt das Listing offen; noch einmal beenden oder den nächsten Abgleich abwarten.
+- eBay zeigt Bestellungen mit Verzögerung. Taucht eine erst nach dem Beenden auf, meldet der Abgleich sie (30 Tage lang), bucht sie aber nicht: Der Posten kann inzwischen geteilt oder anders verkauft sein. Ist der Posten oder das beendete Listing gelöscht, fehlt die Zuordnung, und die Meldung bleibt aus.
 - Scheitert das Zurückziehen eines Angebots, steht das im Log und im Task-Ergebnis; der nächste Lauf versucht es erneut.
 - Kleinanzeigen-Anzeigen werden nach einem eBay-Verkauf nie gelöscht, nur gemeldet. Stellt der Kleinanzeigen-Agent in dem Moment gerade ein, steht das extra in der Meldung.
 - Eine eBay-Bestellung für einen Posten, der schon anderswo verkauft ist, meldet Telegram als „Doppelt verkauft“; stornieren muss Sebastian in eBay.

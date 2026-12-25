@@ -631,7 +631,7 @@ async def test_partial_sale_is_reported_not_booked(db, fake, client, photo_root)
         result = await ebay_listing.sync_sales(db, client, NOW)
     assert item.status == InventoryStatus.HOLDING.value
     assert result.partial == ["75192 Millennium Falcon: 1 von 3 verkauft"]
-    assert "erst das eBay-Angebot beenden" in format_sync_message(result)
+    assert "sobald das eBay-Angebot beendet ist" in format_sync_message(result)
 
     # derselbe Stand beim naechsten Lauf: keine zweite Meldung
     async with EbayClient(CONFIG, transport=httpx.MockTransport(fake.handler)) as again:

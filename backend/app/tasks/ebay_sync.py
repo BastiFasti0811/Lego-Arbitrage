@@ -10,7 +10,7 @@ from telegram import Bot
 from app.models.base import async_session
 from app.runtime_settings import get_settings_map
 from app.services.ebay_api import EbayClient, EbayConfig, EbayError, is_configured
-from app.services.ebay_listing import format_sync_message, sync_sales
+from app.services.ebay_listing import SyncResult, format_sync_message, sync_sales
 from app.tasks.async_runner import run_async as _run_async
 from app.tasks.celery_app import celery_app
 
@@ -35,6 +35,12 @@ async def _notify(text: str) -> bool:
         return False
 
 
+async def report(result: SyncResult) -> tuple[str | None, bool]:
+    """Einen schon gespeicherten Abgleich melden. Liefert den Text (None = nichts zu tun) und ob er rausging."""
+    message = format_sync_message(result)
+    return message, await _notify(message) if message else False
+
+
 async def _sync_async() -> dict:
     if not is_configured():
         return {"skipped": "not_configured"}
@@ -49,12 +55,12 @@ async def _sync_async() -> dict:
             raise RuntimeError(exc.detail) from exc
         # Erst speichern, dann melden: faellt Telegram aus, ist der Verkauf trotzdem erfasst.
         await session.commit()
-    message = format_sync_message(result)
-    sent = await _notify(message) if message else False
+    _message, sent = await report(result)
     return {
         "orders_seen": result.orders_seen,
         "sold": len(result.sold),
         "partial": len(result.partial),
+        "after_end": len(result.after_end),
         "withdrawn": result.withdrawn,
         "errors": len(result.errors),
         "notified": sent,

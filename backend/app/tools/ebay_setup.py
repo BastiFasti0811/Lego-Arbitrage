@@ -171,7 +171,9 @@ async def _with_listing(listing_id: int, action: str) -> str:
     from app.models.base import async_session
     from app.models.inventory import InventoryItem
     from app.models.listing import Listing
+    from app.tasks.ebay_sync import report
 
+    found = ebay_listing.SyncResult()
     async with async_session() as session:
         listing = (await session.execute(select(Listing).where(Listing.id == listing_id))).scalar_one_or_none()
         if listing is None:
@@ -182,12 +184,13 @@ async def _with_listing(listing_id: int, action: str) -> str:
                 if action == "publish":
                     result = await ebay_listing.publish_listing(listing, item, client, photo_root=PHOTO_STORAGE_ROOT)
                 else:
-                    await ebay_listing.end_listing(listing, client)
+                    found = await ebay_listing.end_and_sync(session, listing, client)
                     result = f"Listing {listing_id} beendet"
             finally:
                 # SKU/Angebots-ID auch nach einem Fehler sichern (siehe publish_listing).
                 await session.commit()
-        return result
+    message, _sent = await report(found)
+    return f"{result}\n{message}" if message else result
 
 
 async def _sync() -> str:

@@ -82,7 +82,8 @@ class Settings(BaseSettings):
     ebay_shipping_cost: float = 6.99
     # eBay-Kategorie "LEGO Komplettsets & Packs" (gleiche ID auf .de und .com).
     ebay_lego_category_id: str = "19006"
-    # Verkaufsabgleich: wie weit getOrders beim ersten Lauf zurueckschaut.
+    # Verkaufsabgleich: wie weit getOrders beim ersten Lauf zurueckschaut und
+    # wie lange beendete Angebote noch auf spaete Bestellungen geprueft werden.
     ebay_order_lookback_days: int = 30
 
     # ── Market Analysis ──────────────────────────────────
