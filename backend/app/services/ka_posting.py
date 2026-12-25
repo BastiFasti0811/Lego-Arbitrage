@@ -216,7 +216,9 @@ def mark_started(job: ListingPostingJob, now: datetime) -> None:
     job.started_at = now
 
 
-def mark_posted(job: ListingPostingJob, item: InventoryItem, url: str, now: datetime) -> None:
+def mark_posted(
+    job: ListingPostingJob, item: InventoryItem, url: str, now: datetime, *, shipping_cost: float | None = None
+) -> None:
     """Anzeige ist online: Auftrag schliessen, Listing aktiv schalten."""
     _require_status(job, PostingJobStatus.IN_PROGRESS)
     if job.dry_run:
@@ -225,7 +227,9 @@ def mark_posted(job: ListingPostingJob, item: InventoryItem, url: str, now: date
         raise PostingError(f"Auftrag {job.id}: der Entwurf ist gelöscht — URL von Hand eintragen")
     try:
         # Einstelldatum nach Berliner Kalender, nicht nach der UTC-Uhr des Containers.
-        activate_draft(job.listing, item, url=url, listed_at=now.astimezone(BERLIN).date())
+        activate_draft(
+            job.listing, item, url=url, listed_at=now.astimezone(BERLIN).date(), shipping_cost=shipping_cost
+        )
     except ListingPrepareError as exc:
         raise PostingError(exc.detail) from exc
     job.status = PostingJobStatus.POSTED.value

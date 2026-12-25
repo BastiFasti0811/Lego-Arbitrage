@@ -12,6 +12,7 @@ const Inventar = lazy(() => import("./pages/Inventar"));
 const Anpassungen = lazy(() => import("./pages/Anpassungen"));
 const ValuationLog = lazy(() => import("./pages/ValuationLog"));
 const History = lazy(() => import("./pages/History"));
+const Versand = lazy(() => import("./pages/Versand"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Login = lazy(() => import("./pages/Login"));
 
@@ -81,6 +82,7 @@ export default function App() {
               <Route path="anpassungen" element={<Anpassungen />} />
               <Route path="protokoll" element={<ValuationLog />} />
               <Route path="history" element={<History />} />
+              <Route path="versand" element={<Versand />} />
               <Route path="settings" element={<Settings />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>

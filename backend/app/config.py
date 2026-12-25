@@ -78,7 +78,8 @@ class Settings(BaseSettings):
     ebay_payment_policy_id: str | None = None
     ebay_return_policy_id: str | None = None
     ebay_policy_name: str = "Lego-Arbitrage"
-    # Versand in der angelegten Versand-Richtlinie (DHL Paket, Inland).
+    # Was der Kaeufer laut angelegter Versand-Richtlinie zahlt (DHL Paket, Inland).
+    # Was der Versand kostet, rechnet app/services/shipping.py aus der Preistabelle.
     ebay_shipping_cost: float = 6.99
     # eBay-Kategorie "LEGO Komplettsets & Packs" (gleiche ID auf .de und .com).
     ebay_lego_category_id: str = "19006"

@@ -8,6 +8,7 @@ const tabs = [
   { to: "/auctions", label: "Auktionen", icon: "\u{1F528}" },
   { to: "/checker", label: "Check", icon: "\u{1F50D}" },
   { to: "/anpassungen", label: "Anpassungen", short: "Preise", icon: "\u{1F3F7}\u{FE0F}", badge: "dueAdjustments" },
+  { to: "/versand", label: "Versand", icon: "\u{1F69A}" },
   { to: "/history", label: "Verkäufe", icon: "\u{1F4CA}" },
 ];
 
@@ -48,7 +49,7 @@ export default function TabNav({ mobile = false }) {
             key={tab.to}
             to={tab.to}
             className={({ isActive }) =>
-              `relative flex flex-col items-center gap-0.5 px-2 py-1 text-xs transition-colors ${
+              `relative flex flex-col items-center gap-0.5 px-0.5 py-1 text-[11px] transition-colors ${
                 isActive
                   ? "text-lego-yellow"
                   : "text-text-muted hover:text-text-secondary"

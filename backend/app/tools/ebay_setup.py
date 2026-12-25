@@ -171,6 +171,7 @@ async def _with_listing(listing_id: int, action: str) -> str:
     from app.models.base import async_session
     from app.models.inventory import InventoryItem
     from app.models.listing import Listing
+    from app.services.shipping import shipping_cost_for
 
     async with async_session() as session:
         listing = (await session.execute(select(Listing).where(Listing.id == listing_id))).scalar_one_or_none()
@@ -180,7 +181,10 @@ async def _with_listing(listing_id: int, action: str) -> str:
         async with EbayClient(EbayConfig.from_settings()) as client:
             try:
                 if action == "publish":
-                    result = await ebay_listing.publish_listing(listing, item, client, photo_root=PHOTO_STORAGE_ROOT)
+                    shipping_cost = await shipping_cost_for(session, item, listing.current_price)
+                    result = await ebay_listing.publish_listing(
+                        listing, item, client, photo_root=PHOTO_STORAGE_ROOT, shipping_cost=shipping_cost
+                    )
                 else:
                     await ebay_listing.end_listing(listing, client)
                     result = f"Listing {listing_id} beendet"

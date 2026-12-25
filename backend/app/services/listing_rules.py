@@ -17,9 +17,13 @@ from app.models.listing import ListingPlatform, ListingPriceChange, PriceType
 KA_BODY_MAX = 4000
 
 
-def default_min_price(price: float) -> float:
-    """Schmerzgrenzen-Vorbefuellung: 70 % vom Startpreis, kaufmaennisch gerundet (Grill-Entscheid Q5)."""
-    return float((Decimal(str(price)) * Decimal("0.7")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+def default_min_price(price: float, shipping_cost: float | None = None) -> float:
+    """Schmerzgrenzen-Vorbefuellung: 70 % vom Startpreis (Grill-Entscheid Q5) plus
+    Versandpreis (#52), kaufmaennisch gerundet und nie ueber dem Startpreis.
+
+    `shipping_cost` None: Paketmasse unbekannt, es bleibt bei den 70 %."""
+    floor = Decimal(str(price)) * Decimal("0.7") + Decimal(str(shipping_cost or 0))
+    return float(min(floor, Decimal(str(price))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
 def default_price_type(platform: str) -> str:

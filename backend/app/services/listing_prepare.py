@@ -289,12 +289,13 @@ def activate_draft(
     price: float | None = None,
     min_price: float | None = None,
     listed_at: date | None = None,
+    shipping_cost: float | None = None,
 ) -> None:
     """Entwurf -> aktiv, sobald die Anzeige steht. Committet nicht.
 
     Gemeinsamer Weg fuer "Adresse einfuegen" in der App und fuer den
     Einstell-Agenten: Preis kommt vom Entwurf (ausser er wird mitgegeben),
-    Datum ist heute, Schmerzgrenze 70 %."""
+    Datum ist heute, Schmerzgrenze 70 % plus `shipping_cost` (`shipping_cost_for`)."""
     if listing.status != ListingStatus.DRAFT.value:
         raise ListingPrepareError("Nur ein Entwurf laesst sich aktiv schalten")
     check_item_can_be_listed(item)
@@ -306,7 +307,7 @@ def activate_draft(
     resolved_price = price if price is not None else listing.current_price
     if resolved_price is None:
         raise ListingPrepareError("Der Entwurf hat keinen Preis — bitte Preis angeben")
-    resolved_min = min_price if min_price is not None else default_min_price(resolved_price)
+    resolved_min = min_price if min_price is not None else default_min_price(resolved_price, shipping_cost)
     error = validate_activation(listing.platform, resolved_price, resolved_min)
     if error:
         raise ListingPrepareError(error)

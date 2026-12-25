@@ -52,6 +52,7 @@ from app.services.listing_rules import (
     validate_activation,
 )
 from app.services.official_image import sync_image_note
+from app.services.shipping import shipping_cost_for
 
 logger = structlog.get_logger()
 router = APIRouter()
@@ -324,7 +325,10 @@ async def create_listing(item_id: int, data: ListingCreate, session: AsyncSessio
         raise HTTPException(status_code=400, detail="Verkaufte Artikel lassen sich nicht neu einstellen")
     _reject_unconfirmed_draft(item)
     platform = data.platform.strip().upper()
-    min_price = data.min_price if data.min_price is not None else default_min_price(data.current_price)
+    min_price = data.min_price
+    if min_price is None:
+        shipping_cost = await shipping_cost_for(session, item, data.current_price)
+        min_price = default_min_price(data.current_price, shipping_cost)
     error = validate_activation(platform, data.current_price, min_price)
     if error:
         raise HTTPException(status_code=400, detail=error)
@@ -388,11 +392,12 @@ async def activate_listing(
     """Entwurf -> aktiv, sobald die Anzeige steht: URL einfuegen genuegt.
 
     Preis kommt vom Entwurf (ausser er wird mitgeschickt), Datum ist heute,
-    Schmerzgrenze 70 % — wie bei "Als eingestellt markieren"."""
+    Schmerzgrenze 70 % plus Versandpreis — wie bei "Als eingestellt markieren"."""
     listing = await _get_listing(item_id, listing_id, session)
     if listing.status != ListingStatus.DRAFT.value:
         raise HTTPException(status_code=400, detail="Nur ein Entwurf laesst sich aktiv schalten")
     item = await _get_item(item_id, session)
+    price = data.current_price if data.current_price is not None else listing.current_price
     try:
         activate_draft(
             listing,
@@ -401,6 +406,7 @@ async def activate_listing(
             price=data.current_price,
             min_price=data.min_price,
             listed_at=data.listed_at,
+            shipping_cost=await shipping_cost_for(session, item, price),
         )
     except ListingPrepareError as exc:
         raise HTTPException(status_code=400, detail=exc.detail) from exc
@@ -676,9 +682,12 @@ async def publish_on_ebay(item_id: int, listing_id: int, session: AsyncSession =
     damit der naechste Versuch dasselbe Angebot nimmt."""
     listing = await _get_listing(item_id, listing_id, session)
     item = await _get_item(item_id, session)
+    shipping_cost = await shipping_cost_for(session, item, listing.current_price)
     try:
         async with ebay_client() as client:
-            url = await ebay_listing.publish_listing(listing, item, client, photo_root=PHOTO_STORAGE_ROOT)
+            url = await ebay_listing.publish_listing(
+                listing, item, client, photo_root=PHOTO_STORAGE_ROOT, shipping_cost=shipping_cost
+            )
     except EbayError as exc:
         if listing.ebay_sku or listing.ebay_offer_id:
             await session.commit()
