@@ -35,6 +35,7 @@ from sqlalchemy.orm import selectinload
 
 from app.config import settings
 from app.domain.condition import normalize_condition
+from app.domain.photos import own_photos
 from app.engine.roi_calculator import calculate_realized_sale
 from app.models.inventory import InventoryItem, InventoryItemType, InventoryStatus
 from app.models.listing import OPEN_LISTING_STATUSES, Listing, ListingPlatform, ListingStatus
@@ -42,6 +43,7 @@ from app.models.listing_posting_job import ListingPostingJob, PostingJobStatus
 from app.models.settings import AppSetting
 from app.services.ebay_api import EbayClient, EbayError, EbayInputError
 from app.services.listing_prepare import ListingPrepareError, activate_draft, check_item_can_be_listed
+from app.services.official_image import sync_image_note
 from app.services.picking import pick_text, request_pick
 
 logger = structlog.get_logger()
@@ -111,7 +113,7 @@ def check_publishable(listing: Listing, item: InventoryItem) -> None:
         raise EbayInputError("Der Entwurf braucht Titel und Text")
     if not listing.current_price or listing.current_price <= 0:
         raise EbayInputError("Der Entwurf braucht einen Preis")
-    if not item.photos:
+    if not own_photos(item):
         raise EbayInputError("eBay verlangt mindestens ein Foto")
     ebay_condition(item.condition)
 
@@ -200,7 +202,8 @@ async def upload_photos(client: EbayClient, item: InventoryItem, photo_root: Pat
     from app.services.ka_posting import export_photos
 
     with tempfile.TemporaryDirectory(prefix="ebay-photos-") as tmp:
-        paths = export_photos(item, photo_root, Path(tmp) / "photos")[:EBAY_MAX_PHOTOS]
+        target = Path(tmp) / "photos"
+        paths = export_photos(item, photo_root, target, platform=ListingPlatform.EBAY.value)[:EBAY_MAX_PHOTOS]
         if not paths:
             raise EbayError("Keine Fotodatei gefunden — Fotos am Posten prüfen")
         return [await client.upload_image(path.read_bytes(), path.name) for path in paths]
@@ -215,6 +218,8 @@ async def publish_listing(
     Schritt, speichert die Route sie trotzdem, und der naechste Versuch nimmt
     dasselbe Angebot statt ein zweites anzulegen."""
     check_publishable(listing, item)
+    # Der Zustand kann sich seit dem Entwurf geaendert haben, und mit ihm die Bildauswahl.
+    sync_image_note(listing, item)
     policies = await resolve_policies(client)
     if not listing.ebay_sku:
         listing.ebay_sku = ebay_sku(item.sku, listing.id, client.config.environment)
@@ -342,10 +347,13 @@ def apply_ebay_sale(
     """Posten und eBay-Listing als verkauft markieren, wie „Verkauft“ in der App.
 
     `price` ist der Gesamterloes aller zugehoerigen Bestellungen, `quantity` die
-    dabei verkaufte Stueckzahl (Kaufkosten gelten pro Stueck). Anders als die
+    dabei verkaufte Stueckzahl (Kaufkosten gelten pro Stueck). Sie wird zur Menge
+    des Postens, damit die Historie dieselbe Stueckzahl zeigt, mit der der Gewinn
+    gerechnet ist. Anders als die
     App-Route legt der Abgleich (noch) kein DealFeedback an. Gibt die offenen
     Listings auf anderen Kanaelen zurueck (Loesch-Checkliste)."""
     item.status = InventoryStatus.SOLD.value
+    item.quantity = quantity
     item.sell_price = round(price, 2)
     item.sell_date = sold_on
     item.sell_platform = "eBay"
@@ -402,7 +410,9 @@ async def sync_sales(session: AsyncSession, client: EbayClient, now: datetime | 
             Listing.ebay_sku.is_not(None),
             Listing.status.in_((ListingStatus.ACTIVE.value, ListingStatus.PAUSED.value)),
         )
-        .options(selectinload(Listing.item))
+        # Kette ausschreiben: Trotz lazy="selectin" bleibt der Rueckweg item.listings
+        # sonst ungeladen, und der Zugriff darauf wirft MissingGreenlet (#70).
+        .options(selectinload(Listing.item).selectinload(InventoryItem.listings))
     )
     by_sku = {listing.ebay_sku: listing for listing in rows.scalars()}
     if not by_sku:
@@ -502,5 +512,5 @@ def format_sync_message(result: SyncResult) -> str | None:
     for text in result.double_sales:
         lines.append(f"🔴 Doppelt verkauft: {text} — Posten war schon anderswo verkauft, eBay-Käufer kontaktieren")
     for text in result.partial:
-        lines.append(f"🟡 Teilverkauf auf eBay: {text} — Posten in der App aufteilen")
+        lines.append(f"🟡 Teilverkauf auf eBay: {text} — in der App erst das eBay-Angebot beenden, dann aufteilen")
     return "\n".join(lines) if lines else None

@@ -15,12 +15,14 @@ from fastapi.responses import FileResponse
 from PIL import Image
 from pydantic import BaseModel, BeforeValidator, Field, model_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import AIProviderError, ItemDraft, get_provider, prepare_photo
 from app.api.routes.listings import ListingResponse, open_listing_responses
 from app.config import settings
 from app.domain.market_freshness import is_market_price_stale
+from app.domain.photos import PhotoKind, is_official, official_photo, own_photos
 from app.domain.stock_location import (
     BOX_MAX_LENGTH,
     SLOT_MAX_LENGTH,
@@ -52,7 +54,15 @@ from app.models.valuation_run import (
 from app.scrapers import EbaySoldScraper
 from app.scrapers.base import UndecodableResponseError
 from app.security.link_url import OptionalLinkUrl
+from app.services.catalog import (
+    CatalogError,
+    CatalogNotConfiguredError,
+    CatalogNotFoundError,
+    CatalogRateLimitedError,
+    get_catalog,
+)
 from app.services.goal_progress import lego_listing_counts
+from app.services.official_image import fetch_official_image, sync_image_note
 from app.services.picking import request_pick
 from app.tasks.celery_app import celery_app
 
@@ -202,6 +212,8 @@ class InventoryPhotoResponse(BaseModel):
     original_filename: str | None
     content_type: str | None
     created_at: datetime
+    kind: str
+    source: str | None
 
     model_config = {"from_attributes": True}
 
@@ -621,7 +633,8 @@ async def upload_inventory_photos(
     uploads = payload.photos or []
     if not uploads:
         raise HTTPException(status_code=400, detail="Keine Fotos übergeben")
-    if len(item.photos) + len(uploads) > MAX_PHOTOS_PER_ITEM:
+    own_count = len(own_photos(item))
+    if own_count + len(uploads) > MAX_PHOTOS_PER_ITEM:
         raise HTTPException(
             status_code=400,
             detail=f"Maximal {MAX_PHOTOS_PER_ITEM} Fotos pro Inventar-Eintrag erlaubt",
@@ -633,7 +646,10 @@ async def upload_inventory_photos(
     created_photos: list[InventoryPhoto] = []
 
     try:
-        next_sort_order = len(item.photos)
+        # Das offizielle Bild bleibt hinter den eigenen Fotos.
+        official = official_photo(item)
+        if official is not None:
+            official.sort_order = own_count + len(uploads)
         for offset, upload in enumerate(uploads):
             content_type, raw_bytes = _decode_photo_payload(upload)
             suffix = ALLOWED_IMAGE_TYPES.get(content_type, _guess_suffix(upload.filename))
@@ -643,15 +659,15 @@ async def upload_inventory_photos(
             written_files.append(file_path)
 
             photo = InventoryPhoto(
-                item_id=item.id,
                 filename=stored_filename,
                 original_filename=_clean_original_filename(upload.filename),
                 content_type=content_type,
-                sort_order=next_sort_order + offset,
+                sort_order=own_count + offset,
             )
-            session.add(photo)
+            item.photos.append(photo)
             created_photos.append(photo)
 
+        _sync_draft_notes(item)  # erst mit eigenem Foto geht das offizielle Bild raus
         await session.commit()
     except Exception:
         await session.rollback()
@@ -665,6 +681,67 @@ async def upload_inventory_photos(
         .order_by(InventoryPhoto.sort_order.asc(), InventoryPhoto.id.asc())
     )
     return [_to_photo_response(photo) for photo in result.scalars().all()]
+
+
+_CATALOG_STATUS = {CatalogNotConfiguredError: 409, CatalogNotFoundError: 404, CatalogRateLimitedError: 503}
+
+
+def _sync_draft_notes(item: InventoryItem) -> None:
+    """Hinweis auf das offizielle Bild in den Entwuerfen nachziehen. Laufende
+    Anzeigen bleiben, wie sie auf der Plattform stehen."""
+    for listing in item.listings:
+        if listing.status == ListingStatus.DRAFT.value:
+            sync_image_note(listing, item)
+
+
+@router.post("/{item_id}/photos/official", response_model=list[InventoryPhotoResponse])
+async def add_official_image(item_id: int, session: AsyncSession = Depends(get_session)):
+    """Offizielles Set-Bild als Zusatzbild holen, ein vorhandenes wird ersetzt (#53)."""
+    item = await _get_item(item_id, session)
+    if item.item_type != InventoryItemType.LEGO.value or not item.set_number:
+        raise HTTPException(status_code=400, detail="Ein offizielles Bild gibt es nur für Lego-Sets mit Setnummer")
+
+    catalog = get_catalog()
+    try:
+        if catalog.is_mock:
+            raise CatalogNotConfiguredError(
+                "Katalog nicht eingerichtet: REBRICKABLE_API_KEY fehlt (docs/rebrickable.md)"
+            )
+        content, image = await fetch_official_image(catalog, item.set_number)
+    except CatalogError as exc:
+        raise HTTPException(status_code=_CATALOG_STATUS.get(type(exc), 502), detail=exc.detail) from exc
+
+    # Der Abruf dauert Sekunden: inzwischen gespeicherte Fotos und Texte mitnehmen.
+    item = await _get_item(item_id, session, fresh=True)
+    photo_dir = _photo_dir(item_id)
+    photo_dir.mkdir(parents=True, exist_ok=True)
+    file_path = photo_dir / f"{uuid4().hex}.jpg"
+    photo = official_photo(item)
+    replaced = photo_dir / photo.filename if photo is not None else None
+    try:
+        file_path.write_bytes(content)
+        if photo is None:
+            photo = InventoryPhoto(kind=PhotoKind.OFFICIAL.value, sort_order=len(item.photos))
+            item.photos.append(photo)
+        photo.filename = file_path.name
+        photo.original_filename = f"{item.set_number}-offiziell.jpg"
+        photo.content_type = "image/jpeg"
+        photo.source = image.source
+        photo.source_url = image.url
+        _sync_draft_notes(item)
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        file_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=409, detail="Das offizielle Bild wird gerade schon geladen") from None
+    except Exception:
+        await session.rollback()
+        file_path.unlink(missing_ok=True)
+        raise
+    if replaced is not None:
+        replaced.unlink(missing_ok=True)
+    logger.info("inventory.official_image_added", item_id=item_id, source=image.source)
+    return [_to_photo_response(p) for p in await _list_photos(item_id, session)]
 
 
 @router.get("/{item_id}/photos/{photo_id}")
@@ -696,6 +773,8 @@ async def delete_inventory_photo(
     await session.delete(photo)
     await session.flush()
     await _reindex_photos(item_id, session)
+    # Auch ohne eigenes Foto faellt das offizielle Bild aus der Anzeige.
+    _sync_draft_notes(await _get_item(item_id, session))
     await session.commit()
     file_path.unlink(missing_ok=True)
     _cleanup_photo_dir(item_id)
@@ -708,7 +787,9 @@ async def make_inventory_photo_primary(
     photo_id: int,
     session: AsyncSession = Depends(get_session),
 ):
-    await _get_photo(item_id, photo_id, session)
+    photo = await _get_photo(item_id, photo_id, session)
+    if is_official(photo):
+        raise HTTPException(status_code=400, detail="Das offizielle Bild kann nicht Titelbild sein")
     photos = await _reindex_photos(item_id, session, primary_photo_id=photo_id)
     await session.commit()
     return [_to_photo_response(photo) for photo in photos]
@@ -727,6 +808,8 @@ async def update_inventory_item(
         setattr(item, key, value)
     if item.sku is None:  # angelegt, waehrend beim Deploy noch der alte Code lief
         item.sku = sku_for(item.id)
+    if "condition" in data.model_fields_set:
+        _sync_draft_notes(item)  # eBay zeigt das offizielle Bild nur bei neuer Ware
     if not await _hydrate_market_snapshot(item, session):
         _recalculate_unrealized_metrics(item)
     await session.commit()
@@ -751,7 +834,7 @@ async def analyze_inventory_item(
 
     photo_dir = _photo_dir(item.id)
     prepared: list[tuple[bytes, str]] = []
-    for photo in item.photos[:4]:
+    for photo in own_photos(item)[:4]:
         path = photo_dir / photo.filename
         if not path.exists():
             continue
@@ -958,9 +1041,18 @@ async def mark_as_sold(
         item.realized_roi_percent = None
 
     await session.commit()
-    await session.refresh(item)
+    # Kein refresh(item): `remaining_open` haelt die Listings fest, ein Refresh liesse
+    # deren price_changes verfallen und _to_response liefe in MissingGreenlet (#66).
     logger.info("inventory.sold", set_number=item.set_number, profit=item.realized_profit)
     return _to_response(item)
+
+
+def _has_live_ebay_offer(item: InventoryItem) -> bool:
+    """Laeuft ein ueber die App eingestelltes eBay-Angebot zu diesem Posten?"""
+    return any(
+        listing.ebay_offer_id and listing.status in (ListingStatus.ACTIVE.value, ListingStatus.PAUSED.value)
+        for listing in item.listings
+    )
 
 
 @router.post("/{item_id}/split", response_model=InventoryResponse)
@@ -972,6 +1064,9 @@ async def split_inventory_item(item_id: int, data: SplitRequest, session: AsyncS
     item = await _get_item(item_id, session)
     if item.status == InventoryStatus.SOLD.value:
         raise HTTPException(status_code=400, detail="Verkaufte Artikel lassen sich nicht teilen")
+    if _has_live_ebay_offer(item):
+        # eBay verkauft sonst weiter die alte Menge, und das abgeteilte Stueck bliebe im Bestand (#63).
+        raise HTTPException(status_code=409, detail="Läuft auf eBay — erst das eBay-Angebot beenden, dann teilen")
     quantity = item.quantity or 1
     if not 1 <= data.split_quantity < quantity:
         raise HTTPException(status_code=400, detail=f"split_quantity muss zwischen 1 und {quantity - 1} liegen")
@@ -1032,10 +1127,7 @@ async def split_inventory_item(item_id: int, data: SplitRequest, session: AsyncS
 @router.delete("/{item_id}")
 async def delete_inventory_item(item_id: int, session: AsyncSession = Depends(get_session)):
     item = await _get_item(item_id, session)
-    if any(
-        listing.ebay_offer_id and listing.status in (ListingStatus.ACTIVE.value, ListingStatus.PAUSED.value)
-        for listing in item.listings
-    ):
+    if _has_live_ebay_offer(item):
         # Ohne Zeile koennte der Verkaufsabgleich einen Kauf nicht mehr zuordnen.
         raise HTTPException(status_code=409, detail="Läuft auf eBay — erst das eBay-Angebot beenden, dann löschen")
     await session.delete(item)
@@ -1230,9 +1322,10 @@ def _build_feedback_notes(
     return " | ".join(notes) if notes else None
 
 
-async def _get_item(item_id: int, session: AsyncSession) -> InventoryItem:
+async def _get_item(item_id: int, session: AsyncSession, *, fresh: bool = False) -> InventoryItem:
+    """`fresh` ueberschreibt schon geladene Werte samt Fotos und Listings."""
     result = await session.execute(
-        select(InventoryItem).where(InventoryItem.id == item_id)
+        select(InventoryItem).where(InventoryItem.id == item_id).execution_options(populate_existing=fresh)
     )
     item = result.scalar_one_or_none()
     if not item:
@@ -1312,6 +1405,9 @@ def copy_item_photos(photos, source_dir: Path, target_dir: Path) -> list[dict]:
                 "original_filename": photo.original_filename,
                 "content_type": photo.content_type,
                 "sort_order": photo.sort_order,
+                "kind": photo.kind,
+                "source": photo.source,
+                "source_url": photo.source_url,
             }
         )
     return copied
@@ -1323,8 +1419,7 @@ async def _reindex_photos(
     primary_photo_id: int | None = None,
 ) -> list[InventoryPhoto]:
     photos = await _list_photos(item_id, session)
-    if primary_photo_id is not None:
-        photos.sort(key=lambda photo: (photo.id != primary_photo_id, photo.sort_order, photo.id))
+    photos.sort(key=lambda p: (is_official(p), p.id != primary_photo_id, p.sort_order, p.id))
     for index, photo in enumerate(photos):
         photo.sort_order = index
     return photos
@@ -1345,6 +1440,8 @@ def _to_photo_response(photo: InventoryPhoto) -> InventoryPhotoResponse:
         original_filename=photo.original_filename,
         content_type=photo.content_type,
         created_at=photo.created_at,
+        kind=photo.kind,
+        source=photo.source,
     )
 
 

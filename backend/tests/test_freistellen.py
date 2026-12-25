@@ -77,14 +77,15 @@ def test_cut_out_writes_transparent_png_and_white_jpeg_next_to_original(import_d
     cut = Image.open(import_dir / "60452_vorn_frei.png")
     white = Image.open(import_dir / "60452_vorn_weiss.jpg")
     source = Image.open(original)
-    assert cut.mode == "RGBA" and cut.size == source.size == white.size
+    assert cut.mode == "RGBA" and cut.size == source.size
+    assert white.size == (1600, 1600)
     assert cut.getpixel((2, 2))[3] == 0
     assert cut.getpixel((source.width // 2, source.height // 2))[3] == 255
     corner = white.getpixel((2, 2))
     assert all(channel >= 250 for channel in corner)
     # Vordergrund unveraendert uebernommen (nur JPEG-Rauschen), nichts retuschiert.
     cx, cy = source.width // 2, source.height // 2
-    assert all(abs(a - b) <= 12 for a, b in zip(white.getpixel((cx, cy)), source.getpixel((cx, cy)), strict=True))
+    assert all(abs(a - b) <= 12 for a, b in zip(white.getpixel((800, 800)), source.getpixel((cx, cy)), strict=True))
     assert not (import_dir / "60452_ean_frei.png").exists()
     assert not list(import_dir.glob(".*.tmp"))
     assert result.suspicious == {}  # Ersatzmaske: ein Viertel ist Vordergrund

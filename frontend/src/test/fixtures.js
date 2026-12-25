@@ -29,7 +29,14 @@ export function makeItem(overrides = {}) {
   };
 }
 
-export const photo = (id = 1) => ({ id, original_filename: `p${id}.jpg` });
+export const photo = (id = 1) => ({ id, original_filename: `p${id}.jpg`, kind: "own", source: null });
+
+export const officialPhoto = (id = 9) => ({
+  id,
+  original_filename: "offiziell.jpg",
+  kind: "official",
+  source: "Rebrickable",
+});
 
 export const draft = (price = 99) => ({ id: 1, platform: "KLEINANZEIGEN", status: "DRAFT", current_price: price });
 

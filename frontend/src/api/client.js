@@ -225,6 +225,9 @@ export const api = {
   },
   deleteInventoryPhoto: (itemId, photoId) => request(`/inventory/${itemId}/photos/${photoId}`, { method: "DELETE" }),
   makePrimaryInventoryPhoto: (itemId, photoId) => request(`/inventory/${itemId}/photos/${photoId}/make-primary`, { method: "POST" }),
+  // Offizielles Set-Bild aus dem Katalog (docs/rebrickable.md); ohne Key kein Knopf.
+  catalogStatus: () => request("/catalog/status"),
+  addOfficialImage: (itemId) => request(`/inventory/${itemId}/photos/official`, { method: "POST" }),
   inventoryPhotoUrl: (itemId, photoId) => `${BASE}/inventory/${itemId}/photos/${photoId}`,
   portfolioSummary: () => request("/inventory/summary"),
   goalProgress: () => request("/goals/progress"),

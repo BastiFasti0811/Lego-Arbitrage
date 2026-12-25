@@ -16,6 +16,7 @@ from telegram.error import BadRequest
 from app.engine.decision_engine import AnalysisResult, Recommendation
 from app.notifications.deal_actions import checker_link, deal_keyboard
 from app.runtime_settings import as_bool, get_settings_map
+from app.services.official_image import split_image_note
 
 logger = structlog.get_logger()
 
@@ -411,7 +412,10 @@ def format_listing_pack_entry(index: int, count: int, entry) -> str:
     facts = [f"{entry.price:.0f} €{price_suffix}"]
     if entry.location:
         facts.append(f"📦 {html.escape(entry.location)}")
-    facts.append(f"{len(entry.photo_paths)} Fotos" if entry.photo_paths else "⚠️ keine Fotos")
+    own_count = len(entry.photo_paths) - (1 if entry.has_official_image else 0)
+    facts.append(f"{own_count} Fotos" if own_count else "⚠️ keine Fotos")
+    if entry.has_official_image:
+        facts.append("letztes Bild: offizielles Produktbild")
     if entry.text_source == "VORLAGE":
         facts.append("Vorlagentext (KI war nicht erreichbar)")
     head = (
@@ -422,7 +426,10 @@ def format_listing_pack_entry(index: int, count: int, entry) -> str:
     budget = _TELEGRAM_TEXT_LIMIT - len(head) - len("<pre></pre>") - 20
     body = html.escape(entry.body)
     if len(body) > budget:
-        body = body[: budget - 1].rsplit(" ", 1)[0] + " …"
+        # Der Hinweis auf das offizielle Bild steht am Ende und darf nicht mit wegfallen.
+        text, note = split_image_note(entry.body)
+        note = f"\n\n{html.escape(note)}" if note else ""
+        body = html.escape(text)[: budget - len(note) - 1].rsplit(" ", 1)[0] + " …" + note
     return f"{head}<pre>{body}</pre>"
 
 

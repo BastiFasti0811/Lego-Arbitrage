@@ -144,7 +144,8 @@ async def test_summary_counts_stale_market_values_of_held_items_only():
 
 def _lego_item(**fields):
     defaults = dict(
-        id=1, sku="L-0001", location_box="B01", listings=[], status="HOLDING", item_type="LEGO", set_number="42055",
+        id=1, sku="L-0001", location_box="B01", listings=[], photos=[], status="HOLDING", item_type="LEGO",
+        set_number="42055",
         set_name="Bucket Wheel Excavator", quantity=1, condition="NEW_SEALED", notes=None,
         current_market_price=600.0, market_price_basis="CONSENSUS", market_price_updated_at=STALE,
         ai_price_min=None, ai_price_max=None, buy_price=None,

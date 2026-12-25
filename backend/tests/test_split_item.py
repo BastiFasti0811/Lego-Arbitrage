@@ -16,6 +16,9 @@ def _photo(filename, sort_order=0):
         original_filename=f"orig-{filename}",
         content_type="image/jpeg",
         sort_order=sort_order,
+        kind="own",
+        source=None,
+        source_url=None,
     )
 
 

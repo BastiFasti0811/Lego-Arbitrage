@@ -101,6 +101,7 @@ def _item(
         sku="L-0001",
         location_box=location_box,
         listings=listings if listings is not None else [],
+        photos=[],
         status=status,
         item_type=item_type,
         set_number=set_number,
