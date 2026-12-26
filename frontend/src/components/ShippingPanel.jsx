@@ -67,7 +67,7 @@ export default function ShippingPanel({ item, value }) {
       )}
       {data && !comparison && (
         <p className="text-xs text-text-secondary">
-          Paketmaße unbekannt. Ohne sie gibt es keinen Vergleich, und die Schmerzgrenze enthält keinen Versand.
+          Paketmaße unbekannt. Ohne sie gibt es keinen Vergleich, und die Untergrenze rechnet mit einer Versandpauschale.
         </p>
       )}
 

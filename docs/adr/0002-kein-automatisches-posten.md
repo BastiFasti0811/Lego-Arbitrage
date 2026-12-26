@@ -30,3 +30,13 @@ Sebastian hat am 25.10.2026 entschieden, eBay über die API anzubinden, „alles
 
 Umsetzung: `app/services/ebay_api.py` (Client), `app/services/ebay_listing.py` (Ablauf, Abgleich), `app/tasks/ebay_sync.py`, `app/tools/ebay_setup.py`; Einrichtung in `docs/ebay.md`.
 
+## Nachtrag 2026-12-26: Preise auf eBay automatisch senken
+
+Der Delta-Prompt vom 22.12.2026 (#48) sieht eine Preisautomatik vor. Bisher brauchte jeder Schreibzugriff auf eBay eine Bestätigung je Aktion; für Preissenkungen kann ein Schalter sie ersetzen.
+
+- **Ab Werk aus:** Einstellung `auto_pricing`. Sie wirkt erst, wenn Sebastian 20 Senkungsvorschläge einzeln übernommen hat.
+- **Nur Preissenkungen nach Regel** (21 Tage, 5 %, einmal pro Woche, nie unter der Kosten-Untergrenze) und nur bei Angeboten, die über die Sell API laufen. Einstellen und Beenden brauchen weiter die Bestätigung je Aktion.
+- **`EBAY_DRY_RUN` geht vor:** Im Testmodus bleibt es beim Vorschlag, ebenso wenn eBay ablehnt.
+- **Kleinanzeigen bleibt Handarbeit.**
+
+Umsetzung: `app/services/auto_pricing.py`, aufgerufen vom Tages-Check.

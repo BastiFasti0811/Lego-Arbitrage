@@ -1,29 +1,66 @@
 """Reine Regel-Logik fuer Listings — ohne DB, damit direkt testbar.
 
-Oben die Regeln des manuellen Lifecycles (PR 1), unten die des Tages-Checks
-(PR 3): Preistreppe nach Alter, Marktabgleich, Rundung auf glatte Betraege
-(unter 50 auf 1 EUR, ab 50 auf 5 EUR) und die Schmerzgrenze. Alles hier
-schlaegt nur vor; ausgefuehrt wird von Hand (ADR 0002).
+Oben Rundung, Kosten-Untergrenze und der manuelle Lifecycle, unten die
+Senkungsregel des Tages-Checks (#48). Alles hier schlaegt nur vor; wer
+ausfuehrt, steht in ADR 0002. Parameter: `pricing_rules.py`.
 """
 
-import math
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
+from enum import StrEnum
 
-from app.models.listing import ListingPlatform, ListingPriceChange, PriceType
+from app.config import settings
+from app.models.listing import ListingPlatform, ListingPriceChange, PriceChangeSource, PriceType
+from app.services.pricing_rules import DEFAULT_RULES, PricingRules
 
 # Laengstes Beschreibungsfeld, das Kleinanzeigen annimmt.
 KA_BODY_MAX = 4000
+_CENT = Decimal("0.01")
 
 
-def default_min_price(price: float, shipping_cost: float | None = None) -> float:
-    """Schmerzgrenzen-Vorbefuellung: 70 % vom Startpreis (Grill-Entscheid Q5) plus
-    Versandpreis (#52), kaufmaennisch gerundet und nie ueber dem Startpreis.
+def round_price(value: float, below: float, step: float) -> float:
+    """Auf den Rundungsschritt aufrunden, damit die Rundung nie mehr nachlaesst als
+    die Regel. Kaeme dabei `below` oder mehr heraus (kleine Preise), gilt der Cent-Betrag."""
+    exact, unit = Decimal(str(value)), Decimal(str(step))
+    rounded = (exact / unit).to_integral_value(rounding=ROUND_CEILING) * unit
+    if rounded >= Decimal(str(below)):
+        rounded = exact
+    return float(rounded.quantize(_CENT, rounding=ROUND_HALF_UP))
 
-    `shipping_cost` None: Paketmasse unbekannt, es bleibt bei den 70 %."""
-    floor = Decimal(str(price)) * Decimal("0.7") + Decimal(str(shipping_cost or 0))
-    return float(min(floor, Decimal(str(price))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+def platform_fee(platform: str) -> tuple[float, float]:
+    """Anteilige und feste Verkaufsgebuehr. Kleinanzeigen: privat kostenlos."""
+    if platform != ListingPlatform.EBAY.value:
+        return 0.0, 0.0
+    return (
+        settings.ebay_provision_rate + settings.ebay_payment_rate,
+        settings.ebay_provision_fixed + settings.ebay_payment_fixed,
+    )
+
+
+def cost_floor(item, platform: str, shipping_cost: float | None, rules: PricingRules = DEFAULT_RULES) -> float | None:
+    """Kosten-Untergrenze je Stueck: Einkauf, Mindestmarge, Versand und Gebuehren.
+
+    None ohne Einkaufspreis. `shipping_cost` None (Paketmasse unbekannt) rechnet
+    mit der Versandpauschale, damit die Grenze nicht zu tief liegt."""
+    if item.buy_price is None:
+        return None
+    invested = item.buy_price + (item.buy_shipping or 0)
+    shipping = settings.ebay_shipping_cost if shipping_cost is None else shipping_cost
+    rate, fixed = platform_fee(platform)
+    floor = (invested * (1 + rules.min_margin_percent / 100) + shipping + fixed) / (1 - rate)
+    # Erst Float-Rauschen weg, dann aufrunden: die Grenze deckt die Kosten auf den Cent.
+    return float(Decimal(str(round(floor, 6))).quantize(_CENT, rounding=ROUND_CEILING))
+
+
+def default_min_price(price: float, floor: float | None) -> float | None:
+    """Vorbelegung der Schmerzgrenze: die Kosten-Untergrenze.
+
+    None ohne Einkaufspreis und beim Verkauf unter den Kosten. Dann ist der Preis
+    eine Entscheidung von Hand und bleibt es; `evaluate_drop` rechnet die Kosten
+    immer frisch mit und schlaegt nichts Tieferes vor."""
+    return floor if floor is not None and floor < price else None
 
 
 def default_price_type(platform: str) -> str:
@@ -40,68 +77,13 @@ def validate_activation(platform: str, price: float | None, min_price: float | N
         return f"Unbekannte Plattform: {platform}"
     if not price or price <= 0:
         return "Preis muss groesser 0 sein"
-    if min_price is None or min_price <= 0:
-        return "Schmerzgrenze (min_price) ist Pflicht"
+    if min_price is None:
+        return None  # siehe default_min_price
+    if min_price <= 0:
+        return "Schmerzgrenze muss groesser 0 sein"
     if min_price > price:
         return "Schmerzgrenze liegt ueber dem Startpreis"
     return None
-
-
-def apply_price_change(listing, new_price: float, now: datetime) -> ListingPriceChange | None:
-    """Preisaenderung = Anpassung passiert: Event schreiben, Check neu planen."""
-    if listing.current_price == new_price:
-        return None
-    change = ListingPriceChange(
-        listing_id=listing.id,
-        changed_at=now,
-        old_price=listing.current_price,
-        new_price=new_price,
-    )
-    listing.current_price = new_price
-    listing.next_check_at = now + timedelta(days=listing.check_interval_days)
-    # Ein offener Vorschlag bezog sich auf den alten Preis und ist damit erledigt.
-    clear_suggestion(listing)
-    # Wieder ueber der Schmerzgrenze: der naechste Hinweis darf wieder kommen.
-    if listing.min_price is None or new_price > listing.min_price:
-        listing.floor_notified_at = None
-    return change
-
-
-# ── Tages-Check (PR 3) ────────────────────────────────────────────────
-
-SNOOZE_DAYS = 3  # "Spaeter" — fest verdrahtet (Spec)
-# Der gespeicherte Marktpreis gilt nur als Anker, wenn er frisch ist
-# (`app.domain.market_freshness`) und deutlich unter der Treppe liegt; sonst bleibt es bei der Treppe.
-MARKET_UNDERCUT_RATIO = 0.9
-
-
-@dataclass(frozen=True)
-class PriceSuggestion:
-    price: float
-    reason: str
-    steps: int
-    clamped_to_floor: bool = False
-
-
-def _euro(value: float) -> str:
-    return f"{value:.0f}" if float(value).is_integer() else f"{value:.2f}".replace(".", ",")
-
-
-def round_listing_price(value: float) -> float:
-    """Glatte Anzeigenpreise: unter 50 EUR auf volle Euro, ab 50 EUR auf volle 5 EUR."""
-    exact = Decimal(str(value))
-    if exact < 50:
-        return float(exact.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-    return float((exact / 5).quantize(Decimal("1"), rounding=ROUND_HALF_UP) * 5)
-
-
-def next_round_price_below(value: float) -> float | None:
-    """Der naechste glatte Preis echt unter `value` (fuer kleine Preise, bei denen
-    die Rundung den Abschlag wieder auffressen wuerde)."""
-    candidate = math.ceil(value) - 1
-    if candidate >= 50:
-        candidate -= candidate % 5
-    return float(candidate) if candidate > 0 else None
 
 
 def as_utc(value: datetime | None) -> datetime | None:
@@ -111,31 +93,82 @@ def as_utc(value: datetime | None) -> datetime | None:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
-def last_price_anchor(listing) -> datetime | None:
-    """Seit wann der aktuelle Preis steht: letzte Preisaenderung, sonst Einstell-Datum."""
-    changes = [as_utc(change.changed_at) for change in (listing.price_changes or [])]
-    if changes:
-        return max(changes)
-    if listing.listed_at is None:
+def apply_price_change(
+    listing,
+    new_price: float,
+    now: datetime,
+    *,
+    reason: str,
+    source: PriceChangeSource,
+    rules: PricingRules = DEFAULT_RULES,
+) -> ListingPriceChange | None:
+    """Preisaenderung = Anpassung passiert: Event mit Grund schreiben, Check neu planen."""
+    if listing.current_price == new_price:
         return None
-    return datetime(listing.listed_at.year, listing.listed_at.month, listing.listed_at.day, tzinfo=UTC)
-
-
-def staircase_steps(anchor: datetime, now: datetime, interval_days: int) -> int:
-    """Preistreppe nach Alter: je volles Pruefintervall ohne Preisaenderung eine
-    Stufe (Default 14/28/42 Tage -> 1/2/3). Mindestens eine Stufe, sobald der
-    Check faellig ist; ein verworfener Vorschlag holt die Stufe beim naechsten
-    Check nach."""
-    days = (now - anchor).days
-    return max(1, days // max(1, interval_days))
-
-
-def is_at_floor(listing) -> bool:
-    return (
-        listing.min_price is not None
-        and listing.current_price is not None
-        and listing.current_price <= listing.min_price
+    change = ListingPriceChange(
+        listing_id=listing.id,
+        changed_at=now,
+        old_price=listing.current_price,
+        new_price=new_price,
+        reason=reason,
+        source=source.value,
     )
+    listing.current_price = new_price
+    listing.next_check_at = now + timedelta(days=rules.days_between_drops)
+    if listing.listed_at is not None:
+        first_drop = compute_next_check(listing.listed_at, listing.check_interval_days)
+        listing.next_check_at = max(listing.next_check_at, first_drop)
+    # Ein offener Vorschlag bezog sich auf den alten Preis und ist damit erledigt.
+    clear_suggestion(listing)
+    # Wieder ueber der Schmerzgrenze: der naechste Hinweis darf wieder kommen.
+    if listing.min_price is None or new_price > listing.min_price:
+        listing.floor_notified_at = None
+    return change
+
+
+# ── Tages-Check ───────────────────────────────────────────────────────
+
+SNOOZE_DAYS = 3  # "Spaeter" — fest verdrahtet (Spec)
+
+
+class DropBlock(StrEnum):
+    """Warum es fuer ein Listing gerade keine Preissenkung gibt."""
+
+    OFF = "OFF"  # kein Preis oder 0 % Senkung
+    TOO_EARLY = "TOO_EARLY"  # noch keine 21 Tage online
+    RECENT_CHANGE = "RECENT_CHANGE"  # letzte Preisaenderung vor weniger als einer Woche
+    NO_PURCHASE_PRICE = "NO_PURCHASE_PRICE"
+    INTEREST = "INTEREST"  # Aufrufe oder Beobachter
+    MAX_DROPS = "MAX_DROPS"
+    AT_FLOOR = "AT_FLOOR"
+
+
+@dataclass(frozen=True)
+class PriceSuggestion:
+    price: float
+    reason: str
+
+
+@dataclass(frozen=True)
+class DropDecision:
+    """Entweder ein Vorschlag oder der Grund, warum es keinen gibt."""
+
+    suggestion: PriceSuggestion | None = None
+    block: DropBlock | None = None
+
+
+def _euro(value: float) -> str:
+    return f"{value:.0f}" if float(value).is_integer() else f"{value:.2f}".replace(".", ",")
+
+
+def effective_floor(listing, costs: float | None) -> float | None:
+    """Die hoehere aus eigener Schmerzgrenze und Kosten-Untergrenze."""
+    return max((x for x in (listing.min_price, costs) if x is not None), default=None)
+
+
+def is_at_floor(listing, costs: float | None = None) -> bool:
+    floor = effective_floor(listing, costs)
+    return floor is not None and listing.current_price is not None and listing.current_price <= floor
 
 
 def is_snoozed(listing, now: datetime) -> bool:
@@ -143,57 +176,55 @@ def is_snoozed(listing, now: datetime) -> bool:
     return snoozed_until is not None and snoozed_until > now
 
 
-def compute_suggestion(
-    *,
-    current_price: float | None,
-    min_price: float | None,
-    drop_percent: float,
-    steps: int,
-    days_unchanged: int,
-    market_price: float | None = None,
-) -> PriceSuggestion | None:
-    """Preisvorschlag fuer ein faelliges Listing, oder None.
+def last_change_at(listing) -> datetime | None:
+    return max((as_utc(change.changed_at) for change in listing.price_changes or []), default=None)
 
-    1. Treppe: current_price x (1 - drop_percent) je Stufe, glatt gerundet.
-    2. Marktabgleich: liegt der zustandsbereinigte Marktpreis unter 90 % der
-       Treppe, ist er der Vorschlag (die Begruendung nennt beide Zahlen).
-    3. Nie unter der Schmerzgrenze, nie gleich oder ueber dem aktuellen Preis.
-    """
-    if current_price is None or current_price <= 0:
-        return None
-    floor = min_price or 0.0
-    if current_price <= floor:
-        return None  # an der Schmerzgrenze: dafuer gibt es den einmaligen Hinweis
 
-    stair = current_price * (1 - drop_percent / 100) ** steps
-    days_text = f"{days_unchanged} Tage ohne Preisänderung"
-    if drop_percent > 0:
-        price = round_listing_price(stair)
-        if price >= current_price:
-            price = next_round_price_below(current_price)
-        step_text = "1 Stufe" if steps == 1 else f"{steps} Stufen"
-        reason = f"{days_text}: Preistreppe {step_text} à {_euro(drop_percent)} %"
-    else:
-        price = None
-        reason = days_text
+def count_drops(listing) -> int:
+    """Senkungen nach Regel. Von Hand gesenkte Preise zaehlen nicht, Altbestand ohne Herkunft schon."""
+    return sum(
+        1
+        for change in listing.price_changes or []
+        if change.new_price < change.old_price and change.source != PriceChangeSource.MANUAL.value
+    )
 
-    if market_price is not None and market_price > 0 and market_price < stair * MARKET_UNDERCUT_RATIO:
-        price = round_listing_price(market_price)
-        reason = (
-            f"{days_text}; Marktpreis für diesen Zustand {_euro(market_price)} € "
-            f"liegt unter der Preistreppe ({_euro(round_listing_price(stair))} €)"
-        )
 
-    if price is None:
-        return None
-    clamped = False
-    if price < floor:
-        price = floor
-        clamped = True
-        reason += f" — begrenzt auf die Schmerzgrenze {_euro(floor)} €"
-    if price >= current_price:
-        return None
-    return PriceSuggestion(price=price, reason=reason, steps=steps, clamped_to_floor=clamped)
+def evaluate_drop(
+    listing, now: datetime, *, costs: float | None, rules: PricingRules = DEFAULT_RULES
+) -> DropDecision:
+    """Die Senkungsregel (#48). `costs` ist die Kosten-Untergrenze, None ohne Einkaufspreis.
+
+    Genau eine Stufe je Lauf: auch eine lange liegengebliebene Anzeige faellt nie
+    um mehr als `price_drop_percent` auf einmal."""
+    price = listing.current_price
+    if not price or price <= 0 or listing.price_drop_percent <= 0 or listing.listed_at is None:
+        return DropDecision(block=DropBlock.OFF)
+    if now < compute_next_check(listing.listed_at, listing.check_interval_days):
+        return DropDecision(block=DropBlock.TOO_EARLY)
+    changed_at = last_change_at(listing)
+    if changed_at is not None and now < changed_at + timedelta(days=rules.days_between_drops):
+        return DropDecision(block=DropBlock.RECENT_CHANGE)
+    if costs is None:
+        return DropDecision(block=DropBlock.NO_PURCHASE_PRICE)
+    floor = effective_floor(listing, costs)
+    if price <= floor:
+        return DropDecision(block=DropBlock.AT_FLOOR)
+    if (listing.view_count or 0) > 0 or (listing.watcher_count or 0) > 0:
+        return DropDecision(block=DropBlock.INTEREST)
+    drops = count_drops(listing)
+    if drops >= rules.max_drops:
+        return DropDecision(block=DropBlock.MAX_DROPS)
+
+    percent = listing.price_drop_percent
+    target = round_price(price * (1 - percent / 100), price, rules.round_step)
+    days = (now.date() - listing.listed_at).days
+    reason = f"{days} Tage online ohne Verkauf: Senkung {drops + 1} von {rules.max_drops} um {_euro(percent)} %"
+    if target < floor:
+        target = floor
+        reason += f", begrenzt auf die Untergrenze {_euro(floor)} €"
+    if target >= price:  # Cent-Preise, bei denen der Abschlag unter einem Cent liegt
+        return DropDecision(block=DropBlock.AT_FLOOR)
+    return DropDecision(suggestion=PriceSuggestion(price=target, reason=reason))
 
 
 def set_suggestion(listing, suggestion: PriceSuggestion, now: datetime) -> None:
@@ -216,7 +247,6 @@ def snooze_suggestion(listing, now: datetime) -> None:
 
 
 def dismiss_suggestion(listing, now: datetime) -> None:
-    """"Verwerfen": Vorschlag weg, naechster Check in einem Intervall. Der Preis
-    bleibt, also holt die Treppe die Stufe dann nach."""
+    """"Verwerfen": Vorschlag weg, Preis bleibt, naechster Check in einem Intervall."""
     clear_suggestion(listing)
     listing.next_check_at = now + timedelta(days=listing.check_interval_days)

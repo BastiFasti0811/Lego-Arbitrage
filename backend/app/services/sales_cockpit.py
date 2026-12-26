@@ -27,6 +27,7 @@ from app.models.listing import OPEN_LISTING_STATUSES, ListingStatus
 from app.models.listing_posting_job import ListingPostingJob, PostingJobStatus
 from app.services.ka_posting import MAX_NEW_ADS_PER_DAY, as_utc, berlin_day_start, pacing_block
 from app.services.listing_prepare import draft_price
+from app.services.pricing_rules import DEFAULT_RULES, PricingRules, load_rules
 
 CANDIDATE_COUNT = 3
 _RUNNING = (ListingStatus.ACTIVE.value, ListingStatus.PAUSED.value)
@@ -73,7 +74,9 @@ class Candidate:
     storage_location: str | None
 
 
-def pick_candidates(items, limit: int = CANDIDATE_COUNT) -> list[Candidate]:
+def pick_candidates(
+    items, limit: int = CANDIDATE_COUNT, rules: PricingRules = DEFAULT_RULES
+) -> list[Candidate]:
     """Hoechster Preisvorschlag zuerst: bei gleicher Arbeit bringt der teurere
     Posten mehr (dieselbe Regel wie das Montags-Paket). Ohne Preisvorschlag
     kein Kandidat, "Inserat vorbereiten" braeuchte sonst einen Preis von Hand."""
@@ -81,7 +84,7 @@ def pick_candidates(items, limit: int = CANDIDATE_COUNT) -> list[Candidate]:
     for item in items:
         if not is_candidate(item):
             continue
-        price = draft_price(item, None, None)
+        price = draft_price(item, None, None, rules)
         if price is not None and price > 0:
             priced.append((price, item))
     priced.sort(key=lambda pair: (-pair[0], pair[1].id))
@@ -142,7 +145,7 @@ class SalesCockpit:
     candidates: list[Candidate]
 
 
-def build_cockpit(items, jobs, now: datetime) -> SalesCockpit:
+def build_cockpit(items, jobs, now: datetime, rules: PricingRules = DEFAULT_RULES) -> SalesCockpit:
     holding = [item for item in items if item.status == InventoryStatus.HOLDING.value]
     lego = [item for item in holding if item.item_type == InventoryItemType.LEGO.value]
     return SalesCockpit(
@@ -150,7 +153,7 @@ def build_cockpit(items, jobs, now: datetime) -> SalesCockpit:
         lego_without_photo=sum(1 for item in lego if not has_photo(item)),
         drafts_ready=sum(1 for item in holding if is_ready_to_post(item)),
         posting_today=count_posting_today(jobs, now),
-        candidates=pick_candidates(holding),
+        candidates=pick_candidates(holding, rules=rules),
     )
 
 
@@ -180,4 +183,4 @@ async def load_cockpit(session: AsyncSession, now: datetime | None = None) -> Sa
         await session.execute(select(InventoryItem).where(InventoryItem.status == InventoryStatus.HOLDING.value))
     ).scalars().all()
     jobs = (await session.execute(posting_jobs_query(berlin_day_start(now)))).all()
-    return build_cockpit(list(items), list(jobs), now)
+    return build_cockpit(list(items), list(jobs), now, await load_rules(session))

@@ -15,6 +15,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import AppSetting, get_session
 from app.models.heartbeat import TaskHeartbeat
 from app.runtime_settings import ENV_ONLY_SETTINGS, env_secret, get_settings_map
+from app.services.pricing_rules import (
+    CONFIRMATIONS_REQUIRED,
+    DEFAULT_RULES,
+    LIMITS,
+    SETTING_AUTO_PRICING,
+    SETTING_PREFIX,
+    parse_rule,
+)
 from app.tasks.celery_app import celery_app
 
 router = APIRouter()
@@ -170,6 +178,26 @@ DEFAULT_SETTINGS = [
         ),
         "value": "false",
     },
+    {
+        "key": SETTING_AUTO_PRICING,
+        "category": "pricing",
+        "label": "Preise automatisch senken",
+        "description": (
+            "true = der Tages-Check senkt Preise von eBay-Angeboten, die über die App laufen, selbst. "
+            f"Wirkt erst nach {CONFIRMATIONS_REQUIRED} einzeln bestätigten Vorschlägen."
+        ),
+        "value": "false",
+    },
+    *(
+        {
+            "key": SETTING_PREFIX + name,
+            "category": "pricing",
+            "label": label,
+            "description": f"{low:g} bis {high:g}",
+            "value": f"{getattr(DEFAULT_RULES, name):g}",
+        }
+        for name, (low, high, label) in LIMITS.items()
+    ),
 ]
 DEFAULT_SETTINGS_BY_KEY = {setting["key"]: setting for setting in DEFAULT_SETTINGS}
 
@@ -225,6 +253,14 @@ async def update_settings(updates: list[SettingUpdate], session: AsyncSession = 
             raise HTTPException(status_code=400, detail="Catawiki-Intervall: daily, weekly oder off")
         if update.key == "ka_autopost_without_approval" and update.value not in {"true", "false"}:
             raise HTTPException(status_code=400, detail="Ohne Freigabe einstellen: true oder false")
+        if update.key == SETTING_AUTO_PRICING and update.value not in {"true", "false"}:
+            raise HTTPException(status_code=400, detail="Preise automatisch senken: true oder false")
+        rule = update.key.removeprefix(SETTING_PREFIX)
+        if update.key.startswith(SETTING_PREFIX) and rule in LIMITS:
+            try:
+                parse_rule(rule, update.value)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
         default = DEFAULT_SETTINGS_BY_KEY.get(update.key)
         if default is None:
             raise HTTPException(status_code=400, detail=f"Unbekannter Setting-Key: {update.key}")

@@ -415,6 +415,8 @@ def format_listing_pack_entry(index: int, count: int, entry) -> str:
     facts.append(f"{own_count} Fotos" if own_count else "⚠️ keine Fotos")
     if entry.has_official_image:
         facts.append("letztes Bild: offizielles Produktbild")
+    if entry.price_note:
+        facts.append(f"Preis: {html.escape(entry.price_note)}")
     if entry.text_source == "VORLAGE":
         facts.append("Vorlagentext (KI war nicht erreichbar)")
     head = (
@@ -570,7 +572,8 @@ def _price(value: float | None) -> str:
 def format_listing_check(plan) -> str:
     """Sammelnachricht des Tages-Checks, sicher unter Telegrams 4096-Zeichen-Grenze.
 
-    Ausgefuehrt wird von Hand (ADR 0002): die Nachricht nennt nur, was zu tun ist."""
+    Die Nachricht nennt, was zu tun ist, und was der Tages-Check mit `auto_pricing`
+    auf eBay schon selbst gesenkt hat (ADR 0002)."""
     blocks: list[list[str]] = []
     if plan.suggestions:
         count = len(plan.suggestions)
@@ -586,12 +589,20 @@ def format_listing_check(plan) -> str:
                 + (f"\n  <i>{html.escape(entry.reason)}</i>" if entry.reason else "")
             )
         blocks.append(lines)
+    if plan.applied:
+        lines = ["🤖 <b>Auf eBay automatisch gesenkt</b>"]
+        for entry in plan.applied:
+            lines.append(
+                f"• {_listing_link(entry)}: {_price(entry.current_price)} → <b>{_price(entry.suggested_price)} €</b>"
+                + (f"\n  <i>{html.escape(entry.reason)}</i>" if entry.reason else "")
+            )
+        blocks.append(lines)
     if plan.floor_hints:
-        lines = ["🧱 <b>An der Schmerzgrenze</b> (Hinweis kommt nur einmal)"]
+        lines = ["🧱 <b>An der Untergrenze</b> (Hinweis kommt nur einmal)"]
         for entry in plan.floor_hints:
             lines.append(
                 f"• {_listing_link(entry)} ({_listing_facts(entry)}): {_price(entry.current_price)} € "
-                "= Schmerzgrenze. Schmerzgrenze senken, Text/Fotos auffrischen oder beenden."
+                f"(Untergrenze {_price(entry.min_price)} €). Text/Fotos auffrischen, Grenze prüfen oder beenden."
             )
         blocks.append(lines)
     if plan.sold_leftovers:

@@ -124,6 +124,7 @@ async def _listing_for(action, db, fake, photo_root):
     else:
         listing, item = await _published(db, fake, photo_root)
         listing.suggested_price = 585.0
+        item.buy_price = 100.0  # Vorschlag liegt über den Kosten
         fake.orders = [_order(listing.ebay_sku)]
     db._session.commit()
     return listing, item
@@ -261,6 +262,7 @@ async def test_confirmed_publish_adds_shipping_to_the_floor(monkeypatch, db, fak
     monkeypatch.setattr(shipping_service, "today", lambda: date(2026, 12, 25))
     listing, item = _draft(db, photo_root)
     listing.current_price = 100.0
+    item.buy_price = 50.0
     item.package_length_cm, item.package_width_cm, item.package_height_cm = 20, 14, 10
     item.package_weight_kg = 1
     db._session.commit()
@@ -272,7 +274,8 @@ async def test_confirmed_publish_adds_shipping_to_the_floor(monkeypatch, db, fak
         await _publish_command(monkeypatch, fake, db, listing)
 
     stored = _stored(db, listing)
-    assert (stored["status"], stored["min_price"]) == (ListingStatus.ACTIVE.value, 74.59)  # 70 € + GLS XS 4,59 €
+    # (55 € + GLS XS 4,59 € + 0,70 €) / 0,852
+    assert (stored["status"], stored["min_price"]) == (ListingStatus.ACTIVE.value, 70.77)
 
 
 WRITES = {

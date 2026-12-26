@@ -6,34 +6,32 @@ arbeitet auf bereits geladenen Objekten, damit es ohne Datenbank testbar ist.
 
 Was der Check tut (Spec `docs/superpowers/specs/2026-08-30-inventar-fuer-alles-design.md`):
 - faellige ACTIVE-Listings ohne offenen Vorschlag bekommen einen Preisvorschlag
-  (Preistreppe nach Alter, Marktabgleich nach Zustand, nie unter der Schmerzgrenze),
-- ein Listing an der Schmerzgrenze bekommt genau einen Hinweis,
+  (`evaluate_drop`: 21 Tage, 5 %, 1x pro Woche, nie unter der Untergrenze),
+- ein Listing an der Untergrenze bekommt genau einen Hinweis,
 - verkaufte Posten mit noch laufender Anzeige werden angemahnt.
 
-Nichts davon aendert eine Anzeige oder einen Preis (ADR 0002).
+Die Planung aendert keine Anzeige und keinen Preis. Mit `auto_pricing` fuehrt
+`app.services.auto_pricing` neue Vorschlaege auf eBay aus (ADR 0002).
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from types import MappingProxyType
 
-from app.domain.market_freshness import is_market_price_stale
-from app.engine.market_consensus import PriceBasis
 from app.models.inventory import InventoryStatus
 from app.models.listing import ListingStatus
-from app.services.listing_prepare import condition_market_price
 from app.services.listing_rules import (
+    DropBlock,
     as_utc,
-    compute_suggestion,
-    is_at_floor,
+    cost_floor,
+    effective_floor,
+    evaluate_drop,
     is_snoozed,
-    last_price_anchor,
     set_suggestion,
-    staircase_steps,
 )
+from app.services.pricing_rules import DEFAULT_RULES, PricingRules
 
-# Nur Marktpreise, die auf mehr als einer Haendlerliste beruhen: BrickMerge
-# allein ist oft der EOL-Haendlerpreis und kein Verkaufspreis.
-_TRUSTED_MARKET_BASES = (PriceBasis.CONSENSUS, PriceBasis.EBAY_SOLD)
 _ONLINE = (ListingStatus.ACTIVE.value, ListingStatus.PAUSED.value)
 
 
@@ -59,7 +57,10 @@ class CheckPlan:
     checked: int = 0
     new_suggestions: int = 0
     suggestions: list[CheckEntry] = field(default_factory=list)  # neue + weiter offene, nicht gesnoozt
-    floor_hints: list[CheckEntry] = field(default_factory=list)  # erstmals an der Schmerzgrenze
+    # Posten und Listing zu jedem neuen Vorschlag, fuer die Automatik.
+    new_pairs: list[tuple] = field(default_factory=list)
+    applied: list[CheckEntry] = field(default_factory=list)  # von der Automatik auf eBay gesenkt
+    floor_hints: list[CheckEntry] = field(default_factory=list)  # erstmals an der Untergrenze
     sold_leftovers: list[CheckEntry] = field(default_factory=list)  # verkauft, Anzeige laeuft noch
     snoozed: int = 0
     # Listings, deren floor_notified_at dieser Lauf gesetzt hat. Kommt die
@@ -68,7 +69,7 @@ class CheckPlan:
 
     @property
     def has_news(self) -> bool:
-        return bool(self.suggestions or self.floor_hints or self.sold_leftovers)
+        return bool(self.suggestions or self.applied or self.floor_hints or self.sold_leftovers)
 
 
 def item_label(item) -> str:
@@ -83,15 +84,6 @@ def days_online(listing, now: datetime) -> int | None:
     return max(0, (now.date() - listing.listed_at).days)
 
 
-def fresh_market_price(item, now: datetime) -> float | None:
-    """Zustandsbereinigter Marktpreis, wenn er belastbar und hoechstens 7 Tage alt ist."""
-    if item.market_price_basis not in _TRUSTED_MARKET_BASES:
-        return None
-    if is_market_price_stale(item.market_price_updated_at, now):
-        return None
-    return condition_market_price(item)
-
-
 def is_due(listing, now: datetime) -> bool:
     next_check_at = as_utc(listing.next_check_at)
     return (
@@ -103,7 +95,7 @@ def is_due(listing, now: datetime) -> bool:
     )
 
 
-def _entry(item, listing, now: datetime, *, is_new: bool = False) -> CheckEntry:
+def _entry(item, listing, now: datetime, *, is_new: bool = False, floor: float | None = None) -> CheckEntry:
     return CheckEntry(
         item_id=item.id,
         listing_id=listing.id,
@@ -111,7 +103,7 @@ def _entry(item, listing, now: datetime, *, is_new: bool = False) -> CheckEntry:
         platform=listing.platform,
         url=listing.url,
         current_price=listing.current_price,
-        min_price=listing.min_price,
+        min_price=listing.min_price if floor is None else floor,
         suggested_price=listing.suggested_price,
         reason=listing.suggestion_reason,
         days_online=days_online(listing, now),
@@ -119,28 +111,15 @@ def _entry(item, listing, now: datetime, *, is_new: bool = False) -> CheckEntry:
     )
 
 
-def suggest_for_listing(item, listing, now: datetime) -> bool:
-    """Schreibt einen Vorschlag an das Listing, wenn die Regeln einen ergeben."""
-    anchor = last_price_anchor(listing)
-    if anchor is None:
-        return False
-    steps = staircase_steps(anchor, now, listing.check_interval_days)
-    suggestion = compute_suggestion(
-        current_price=listing.current_price,
-        min_price=listing.min_price,
-        drop_percent=listing.price_drop_percent,
-        steps=steps,
-        days_unchanged=max(0, (now - anchor).days),
-        market_price=fresh_market_price(item, now),
-    )
-    if suggestion is None:
-        return False
-    set_suggestion(listing, suggestion, now)
-    return True
+def plan_listing_check(
+    items,
+    now: datetime,
+    rules: PricingRules = DEFAULT_RULES,
+    shipping_costs: Mapping[int, float | None] = MappingProxyType({}),
+) -> CheckPlan:
+    """Ein Lauf ueber alle Posten. Aendert nur die Vorschlags- und Hinweisfelder.
 
-
-def plan_listing_check(items, now: datetime) -> CheckPlan:
-    """Ein Lauf ueber alle Posten. Aendert nur die Vorschlags- und Hinweisfelder."""
+    `shipping_costs`: Versandpreis je Listing-ID (`shipping_costs_for_active`)."""
     plan = CheckPlan()
     for item in items:
         if item.status == InventoryStatus.SOLD.value:
@@ -156,14 +135,18 @@ def plan_listing_check(items, now: datetime) -> CheckPlan:
                 continue
             if is_due(listing, now):
                 plan.checked += 1
-                if is_at_floor(listing):
+                costs = cost_floor(item, listing.platform, shipping_costs.get(listing.id), rules)
+                decision = evaluate_drop(listing, now, costs=costs, rules=rules)
+                if decision.block == DropBlock.AT_FLOOR:
                     if listing.floor_notified_at is None:
                         listing.floor_notified_at = now
                         plan.floor_listings.append(listing)
-                        plan.floor_hints.append(_entry(item, listing, now))
+                        plan.floor_hints.append(_entry(item, listing, now, floor=effective_floor(listing, costs)))
                     continue
-                if suggest_for_listing(item, listing, now):
+                if decision.suggestion is not None:
+                    set_suggestion(listing, decision.suggestion, now)
                     plan.new_suggestions += 1
+                    plan.new_pairs.append((item, listing))
                     plan.suggestions.append(_entry(item, listing, now, is_new=True))
                 continue
             if listing.suggested_price is not None:

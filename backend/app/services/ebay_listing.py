@@ -8,10 +8,10 @@ einfachsten ist“). Ablauf beim Einstellen eines eBay-Entwurfs:
 3. Angebot anlegen oder aktualisieren (`createOffer`/`updateOffer`),
    Festpreis aus dem Entwurf (Zustandsabschlag steckt schon in
    `draft_price`), Geschaeftsrichtlinien, Lagerort,
-4. `publishOffer` -> Listing ACTIVE mit Artikel-URL, Schmerzgrenze 70 %
-   plus Versandpreis.
+4. `publishOffer` -> Listing ACTIVE mit Artikel-URL; Schmerzgrenze ist die
+   Kosten-Untergrenze.
 
-Danach: Preis aus der Preistreppe uebernehmen schiebt ihn zu eBay
+Danach: Preisvorschlag uebernehmen schiebt ihn zu eBay
 (`push_price`), Beenden zieht das Angebot zurueck und gleicht dessen
 Bestellungen ab (`end_and_sync`), und der Verkaufsabgleich (`sync_sales`,
 Celery) markiert auf eBay Verkauftes im Inventar und meldet offene Anzeigen
@@ -49,6 +49,7 @@ from app.models.settings import AppSetting
 from app.services.ebay_api import EbayClient, EbayError, EbayInputError
 from app.services.listing_prepare import ListingPrepareError, activate_draft, check_item_can_be_listed
 from app.services.official_image import sync_image_note
+from app.services.pricing_rules import DEFAULT_RULES, PricingRules
 
 logger = structlog.get_logger()
 
@@ -242,6 +243,7 @@ async def publish_listing(
     photo_root: Path,
     today: date | None = None,
     shipping_cost: float | None = None,
+    rules: PricingRules = DEFAULT_RULES,
 ) -> str:
     """eBay-Entwurf einstellen. Gibt die Artikel-URL zurueck.
 
@@ -284,7 +286,7 @@ async def publish_listing(
     url = client.item_url(ebay_item_id)
     listing.ebay_listing_id = ebay_item_id
     try:
-        activate_draft(listing, item, url=url, listed_at=today, shipping_cost=shipping_cost)
+        activate_draft(listing, item, url=url, listed_at=today, shipping_cost=shipping_cost, rules=rules)
     except ListingPrepareError as exc:  # pragma: no cover - check_publishable deckt das vorher ab
         raise EbayError(exc.detail) from exc
     logger.info("ebay.published", item_id=item.id, listing_id=listing.id, ebay_item_id=ebay_item_id)

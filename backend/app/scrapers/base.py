@@ -52,6 +52,8 @@ class ScrapedPrice:
     max_price: float | None = None
     source_url: str | None = None
     is_reliable: bool = True
+    # Stichprobe ueber alle Zustaende: taugt nicht als Vergleich fuer ein einzelnes Stueck.
+    mixed_conditions: bool = False
     notes: str | None = None
     scraped_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 

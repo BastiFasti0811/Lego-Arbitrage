@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 
 from app.ai import AIProviderError, ListingText
+from app.api.routes import listings as listing_routes
 from app.api.routes.listings import (
     ListingActivateRequest,
     ListingCreate,
@@ -24,6 +25,7 @@ from app.api.routes.listings import (
 from app.models.listing import Listing, ListingStatus
 from app.services.listing_prepare import draft_price as _draft_price
 from app.services.listing_prepare import prepare_listing_draft
+from app.services.pricing_rules import DEFAULT_RULES
 
 
 class _ScalarOneResult:
@@ -32,6 +34,16 @@ class _ScalarOneResult:
 
     def scalar_one_or_none(self):
         return self._obj
+
+
+@pytest.fixture(autouse=True)
+def _default_pricing_rules(monkeypatch):
+    """Die Fake-Session kennt nur Posten und Listings, keine Einstellungen."""
+
+    async def _rules(_session):
+        return DEFAULT_RULES
+
+    monkeypatch.setattr(listing_routes, "load_rules", _rules)
 
 
 class _FakeSession:
@@ -116,6 +128,10 @@ def _item(
         ai_price_min=ai_price_min,
         ai_price_max=ai_price_max,
         buy_price=buy_price,
+        buy_shipping=0.0,
+        sold_median_price=None,
+        sold_sample_size=None,
+        sold_checked_at=None,
     )
 
 
@@ -193,7 +209,7 @@ async def test_create_activates_existing_draft_listing():
 
     assert response.status == "ACTIVE"
     assert response.current_price == 60.0
-    assert response.min_price == 42.0
+    assert response.min_price is None  # Einkaufspreis unbekannt
     assert response.title == "KI-Titel"
     assert response.body == "KI-Text"
     assert response.platform_category == "Spielzeug > Lego"
@@ -229,14 +245,15 @@ async def test_create_translates_integrity_error_to_400():
 
 @pytest.mark.asyncio
 async def test_create_roundtrip_uses_min_price_default():
-    item = _item()
+    item = _item(buy_price=20.0)
     session = _FakeSession(fetch_result=item)
     data = ListingCreate(platform="KLEINANZEIGEN", current_price=50.0)
 
     response = await create_listing(item_id=1, data=data, session=session)
 
     assert response.status == "ACTIVE"
-    assert response.min_price == 35.0
+    assert response.min_price == 28.99  # 20 € + 10 % + Versandpauschale 6,99 €
+    assert (response.check_interval_days, response.price_drop_percent) == (21, 5.0)
     assert response.price_type == "VB"
 
 
@@ -548,7 +565,7 @@ async def test_activate_uses_draft_price_today_and_default_floor():
     assert response.status == "ACTIVE"
     assert response.url == "https://www.kleinanzeigen.de/s-anzeige/lego/123-23-456"
     assert response.current_price == 60.0
-    assert response.min_price == 42.0
+    assert response.min_price is None  # Einkaufspreis unbekannt
     assert response.listed_at is not None
     assert response.next_check_at is not None
     assert response.title == "T"

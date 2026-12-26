@@ -5,8 +5,10 @@ Kein Import aus inventory.py — sonst Zirkularimport, denn inventory.py
 bettet ListingResponse in seine InventoryResponse ein.
 """
 
+from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from pathlib import Path
+from types import MappingProxyType
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException
@@ -19,7 +21,7 @@ from app.ai import AIProviderError
 from app.config import settings
 from app.models import get_session
 from app.models.inventory import InventoryItem, InventoryStatus
-from app.models.listing import OPEN_LISTING_STATUSES, Listing, ListingStatus
+from app.models.listing import OPEN_LISTING_STATUSES, Listing, ListingStatus, PriceChangeSource
 from app.models.listing_posting_job import OPEN_POSTING_STATUSES, ListingPostingJob, PostingJobStatus
 from app.security.link_url import OptionalLinkUrl
 from app.services import ebay_listing, ebay_tracking
@@ -43,18 +45,23 @@ from app.services.listing_prepare import (
     write_text,
 )
 from app.services.listing_rules import (
+    DropBlock,
     apply_price_change,
     compute_next_check,
+    cost_floor,
     default_min_price,
     default_price_type,
     dismiss_suggestion,
+    effective_floor,
+    evaluate_drop,
     is_at_floor,
     is_snoozed,
     snooze_suggestion,
     validate_activation,
 )
 from app.services.official_image import sync_image_note
-from app.services.shipping import shipping_cost_for
+from app.services.pricing_rules import DEFAULT_RULES, AutoPricing, PricingRules, load_auto_pricing, load_rules
+from app.services.shipping import shipping_cost_for, shipping_costs_for_active
 from app.tasks import ebay_sync
 
 logger = structlog.get_logger()
@@ -70,8 +77,9 @@ class ListingCreate(BaseModel):
     url: OptionalLinkUrl = None
     min_price: float | None = None
     price_type: str | None = None
-    check_interval_days: int = 14
-    price_drop_percent: float = 10.0
+    # Leer: Vorgabe aus den Preisregeln.
+    check_interval_days: int | None = None
+    price_drop_percent: float | None = None
 
 
 class ListingUpdate(BaseModel):
@@ -84,6 +92,9 @@ class ListingUpdate(BaseModel):
     price_drop_percent: float | None = None
     title: str | None = None
     body: str | None = None
+    price_reason: str | None = Field(default=None, max_length=500)  # Grund zu current_price
+    view_count: int | None = Field(default=None, ge=0, le=2_000_000_000)
+    watcher_count: int | None = Field(default=None, ge=0, le=2_000_000_000)
 
 
 class ListingPrepareRequest(BaseModel):
@@ -106,6 +117,8 @@ class PriceChangeResponse(BaseModel):
     changed_at: datetime
     old_price: float
     new_price: float
+    reason: str | None = None
+    source: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -130,6 +143,9 @@ class ListingResponse(BaseModel):
     suggestion_at: datetime | None
     snoozed_until: datetime | None
     at_floor: bool
+    price_note: str | None = None
+    view_count: int | None = None
+    watcher_count: int | None = None
     price_changes: list[PriceChangeResponse]
     created_at: datetime
     # eBay-Artikelnummer, wenn die App das Listing ueber die Sell API eingestellt hat.
@@ -179,6 +195,9 @@ def to_listing_response(listing: Listing) -> ListingResponse:
         suggestion_at=listing.suggestion_at,
         snoozed_until=listing.snoozed_until,
         at_floor=at_floor,
+        price_note=listing.price_note,
+        view_count=listing.view_count,
+        watcher_count=listing.watcher_count,
         price_changes=[PriceChangeResponse.model_validate(change) for change in listing.price_changes],
         created_at=listing.created_at,
         ebay_listing_id=getattr(listing, "ebay_listing_id", None),
@@ -269,7 +288,9 @@ async def prepare_listing(item_id: int, data: ListingPrepareRequest, session: As
     damit der Klick nie ins Leere geht."""
     item = await _get_item(item_id, session)
     try:
-        prepared = await prepare_listing_draft(item, data.platform, price=data.price)
+        prepared = await prepare_listing_draft(
+            item, data.platform, price=data.price, rules=await load_rules(session)
+        )
     except ListingPrepareError as exc:
         raise HTTPException(status_code=400, detail=exc.detail) from exc
     if prepared.created:
@@ -309,7 +330,7 @@ async def refresh_listing_text(item_id: int, listing_id: int, session: AsyncSess
         raise HTTPException(status_code=400, detail="Verkaufte Artikel lassen sich nicht neu einstellen")
 
     # Ein vorbereiteter Entwurf traegt seinen Preisvorschlag schon selbst.
-    price = draft_price(item, listing, None)
+    price = draft_price(item, listing, None, await load_rules(session))
     if listing.status == ListingStatus.DRAFT.value and listing.current_price is not None:
         price = listing.current_price
     if price is None:
@@ -342,16 +363,19 @@ async def create_listing(item_id: int, data: ListingCreate, session: AsyncSessio
         raise HTTPException(status_code=400, detail="Verkaufte Artikel lassen sich nicht neu einstellen")
     _reject_unconfirmed_draft(item)
     platform = data.platform.strip().upper()
+    rules = await load_rules(session)
+    interval = rules.first_drop_days if data.check_interval_days is None else data.check_interval_days
+    drop_percent = rules.drop_percent if data.price_drop_percent is None else data.price_drop_percent
     min_price = data.min_price
     if min_price is None:
         shipping_cost = await shipping_cost_for(session, item, data.current_price)
-        min_price = default_min_price(data.current_price, shipping_cost)
+        min_price = default_min_price(data.current_price, cost_floor(item, platform, shipping_cost, rules))
     error = validate_activation(platform, data.current_price, min_price)
     if error:
         raise HTTPException(status_code=400, detail=error)
-    if data.check_interval_days < 1:
+    if interval < 1:
         raise HTTPException(status_code=400, detail="check_interval_days muss mindestens 1 sein")
-    if not 0 <= data.price_drop_percent < 100:
+    if not 0 <= drop_percent < 100:
         raise HTTPException(status_code=400, detail="price_drop_percent muss zwischen 0 und 99 liegen")
     existing = next(
         (x for x in item.listings if x.platform == platform and x.status in OPEN_LISTING_STATUSES), None
@@ -367,10 +391,11 @@ async def create_listing(item_id: int, data: ListingCreate, session: AsyncSessio
         listing.listed_at = listed_at
         listing.current_price = data.current_price
         listing.url = (data.url or "").strip() or None
+        listing.price_note = None
         listing.min_price = min_price
-        listing.check_interval_days = data.check_interval_days
-        listing.price_drop_percent = data.price_drop_percent
-        listing.next_check_at = compute_next_check(listed_at, data.check_interval_days)
+        listing.check_interval_days = interval
+        listing.price_drop_percent = drop_percent
+        listing.next_check_at = compute_next_check(listed_at, interval)
     else:
         listing = Listing(
             item_id=item.id,
@@ -381,9 +406,9 @@ async def create_listing(item_id: int, data: ListingCreate, session: AsyncSessio
             current_price=data.current_price,
             url=(data.url or "").strip() or None,
             min_price=min_price,
-            check_interval_days=data.check_interval_days,
-            price_drop_percent=data.price_drop_percent,
-            next_check_at=compute_next_check(listed_at, data.check_interval_days),
+            check_interval_days=interval,
+            price_drop_percent=drop_percent,
+            next_check_at=compute_next_check(listed_at, interval),
         )
         session.add(listing)
     try:
@@ -409,7 +434,7 @@ async def activate_listing(
     """Entwurf -> aktiv, sobald die Anzeige steht: URL einfuegen genuegt.
 
     Preis kommt vom Entwurf (ausser er wird mitgeschickt), Datum ist heute,
-    Schmerzgrenze 70 % plus Versandpreis — wie bei "Als eingestellt markieren"."""
+    Schmerzgrenze die Kosten-Untergrenze — wie bei "Als eingestellt markieren"."""
     listing = await _get_listing(item_id, listing_id, session)
     if listing.status != ListingStatus.DRAFT.value:
         raise HTTPException(status_code=400, detail="Nur ein Entwurf laesst sich aktiv schalten")
@@ -424,6 +449,7 @@ async def activate_listing(
             min_price=data.min_price,
             listed_at=data.listed_at,
             shipping_cost=await shipping_cost_for(session, item, price),
+            rules=await load_rules(session),
         )
     except ListingPrepareError as exc:
         raise HTTPException(status_code=400, detail=exc.detail) from exc
@@ -513,13 +539,27 @@ async def update_listing(
         if value is not None:
             setattr(listing, field, value)
 
+    for field in ("view_count", "watcher_count"):
+        value = getattr(data, field)
+        if value is not None:
+            setattr(listing, field, value)
+            listing.engagement_at = datetime.now(UTC)
+
     if data.current_price is not None and listing.status == ListingStatus.DRAFT.value:
         # Noch nicht eingestellt: kein alter Anzeigenpreis, also keine Preisaenderung
         # und kein Check-Termin -- beides beginnt erst mit der Aktivierung.
         listing.current_price = data.current_price
+        listing.price_note = None
     elif data.current_price is not None:
         await _push_ebay_price(listing, data.current_price, session, confirm_ebay)
-        change = apply_price_change(listing, data.current_price, datetime.now(UTC))
+        change = apply_price_change(
+            listing,
+            data.current_price,
+            datetime.now(UTC),
+            reason=(data.price_reason or "").strip() or "Von Hand geändert",
+            source=PriceChangeSource.MANUAL,
+            rules=await load_rules(session),
+        )
         if change is not None:
             session.add(change)
 
@@ -605,9 +645,25 @@ async def accept_suggestion(
     new_price = listing.suggested_price
     if listing.min_price is not None and new_price < listing.min_price:
         raise HTTPException(status_code=400, detail="Vorschlag liegt unter der Schmerzgrenze")
+    # Einkaufspreis, Versandtarif oder Marge koennen sich seit dem Vorschlag geaendert haben.
+    item = await _get_item(item_id, session)
+    rules = await load_rules(session)
+    shipping_cost = await shipping_cost_for(session, item, listing.current_price)
+    costs = cost_floor(item, listing.platform, shipping_cost, rules)
+    if costs is not None and new_price < costs:
+        raise HTTPException(
+            status_code=400, detail=f"Vorschlag liegt unter der Kosten-Untergrenze ({costs:.2f} €) — bitte verwerfen"
+        )
     old_price = listing.current_price
     await _push_ebay_price(listing, new_price, session, confirm_ebay)
-    change = apply_price_change(listing, new_price, datetime.now(UTC))
+    change = apply_price_change(
+        listing,
+        new_price,
+        datetime.now(UTC),
+        reason=listing.suggestion_reason or "Preisvorschlag übernommen",
+        source=PriceChangeSource.SUGGESTION,
+        rules=rules,
+    )
     if change is not None:
         session.add(change)
     await session.commit()
@@ -644,7 +700,17 @@ class DueListingEntry(BaseModel):
     condition: str | None
     days_online: int | None
     snoozed: bool
+    # Hoehere aus Schmerzgrenze und Kosten-Untergrenze, None ohne beide.
+    floor: float | None = None
+    block: DropBlock | None = None  # nur in `blocked`
     listing: ListingResponse
+
+
+class AutoPricingResponse(BaseModel):
+    enabled: bool
+    confirmed: int
+    required: int
+    active: bool
 
 
 class DueAdjustmentsResponse(BaseModel):
@@ -653,20 +719,35 @@ class DueAdjustmentsResponse(BaseModel):
     suggestions: list[DueListingEntry]
     at_floor: list[DueListingEntry]
     sold_leftovers: list[DueListingEntry]
+    # Alt genug fuer eine Senkung, aber gesperrt: Einkaufspreis fehlt, Interesse, Hoechstzahl.
+    blocked: list[DueListingEntry] = []
+    auto_pricing: AutoPricingResponse | None = None
 
 
-def build_due_overview(items, now: datetime) -> DueAdjustmentsResponse:
+_BLOCKS_SHOWN = (DropBlock.NO_PURCHASE_PRICE, DropBlock.INTEREST, DropBlock.MAX_DROPS)
+
+
+def build_due_overview(
+    items,
+    now: datetime,
+    rules: PricingRules = DEFAULT_RULES,
+    shipping_costs: Mapping[int, float | None] = MappingProxyType({}),
+    auto_pricing: AutoPricing | None = None,
+) -> DueAdjustmentsResponse:
     suggestions: list[DueListingEntry] = []
     at_floor: list[DueListingEntry] = []
     leftovers: list[DueListingEntry] = []
+    blocked: list[DueListingEntry] = []
 
-    def entry(item, listing) -> DueListingEntry:
+    def entry(item, listing, floor=None, block=None) -> DueListingEntry:
         return DueListingEntry(
             item_id=item.id,
             item_label=item_label(item),
             condition=item.condition,
             days_online=days_online(listing, now),
             snoozed=is_snoozed(listing, now),
+            floor=floor,
+            block=block,
             listing=to_listing_response(listing),
         )
 
@@ -678,16 +759,26 @@ def build_due_overview(items, now: datetime) -> DueAdjustmentsResponse:
                 continue
             if item.status != InventoryStatus.HOLDING.value or listing.status != ListingStatus.ACTIVE.value:
                 continue
+            costs = cost_floor(item, listing.platform, shipping_costs.get(listing.id), rules)
+            floor = effective_floor(listing, costs)
             if listing.suggested_price is not None:
-                suggestions.append(entry(item, listing))
-            elif is_at_floor(listing):
-                at_floor.append(entry(item, listing))
+                suggestions.append(entry(item, listing, floor))
+            elif is_at_floor(listing, costs):
+                at_floor.append(entry(item, listing, floor))
+            elif (block := evaluate_drop(listing, now, costs=costs, rules=rules).block) in _BLOCKS_SHOWN:
+                blocked.append(entry(item, listing, floor, block))
 
     suggestions.sort(key=lambda e: (e.snoozed, -(e.days_online or 0), e.listing.id))
-    at_floor.sort(key=lambda e: (-(e.days_online or 0), e.listing.id))
+    for group in (at_floor, blocked):
+        group.sort(key=lambda e: (-(e.days_online or 0), e.listing.id))
     due_count = sum(1 for e in suggestions if not e.snoozed) + len(leftovers)
     return DueAdjustmentsResponse(
-        due_count=due_count, suggestions=suggestions, at_floor=at_floor, sold_leftovers=leftovers
+        due_count=due_count,
+        suggestions=suggestions,
+        at_floor=at_floor,
+        sold_leftovers=leftovers,
+        blocked=blocked,
+        auto_pricing=AutoPricingResponse(**vars(auto_pricing), active=auto_pricing.active) if auto_pricing else None,
     )
 
 
@@ -700,7 +791,14 @@ async def due_adjustments(session: AsyncSession = Depends(get_session)):
             InventoryItem.status.in_((InventoryStatus.HOLDING.value, InventoryStatus.SOLD.value))
         )
     )
-    return build_due_overview(result.scalars().all(), datetime.now(UTC))
+    items = result.scalars().all()
+    return build_due_overview(
+        items,
+        datetime.now(UTC),
+        await load_rules(session),
+        await shipping_costs_for_active(session, items),
+        await load_auto_pricing(session),
+    )
 
 
 class EbayPublishResponse(ListingResponse):
@@ -721,10 +819,11 @@ async def publish_on_ebay(
     listing = await _get_listing(item_id, listing_id, session)
     item = await _get_item(item_id, session)
     shipping_cost = await shipping_cost_for(session, item, listing.current_price)
+    rules = await load_rules(session)
     try:
         async with ebay_client(confirm_ebay) as client:
             url = await ebay_listing.publish_listing(
-                listing, item, client, photo_root=PHOTO_STORAGE_ROOT, shipping_cost=shipping_cost
+                listing, item, client, photo_root=PHOTO_STORAGE_ROOT, shipping_cost=shipping_cost, rules=rules
             )
     except EbayDryRunError as exc:
         return EbayPublishResponse(**to_listing_response(listing).model_dump(), dry_run_payload=exc.payload)
