@@ -61,10 +61,11 @@ def _make_room(text: str, note: str) -> str:
     return text[: room - 2].rsplit(None, 1)[0] + " …"
 
 
-def with_image_note(body: str | None, item: InventoryItem, platform: str) -> str | None:
+def with_image_note(body: str | None, item: InventoryItem, platform: str, *, shorten: bool = True) -> str | None:
     """Anzeigentext mit genau dem Hinweis, der zu den Bildern der Anzeige passt.
 
-    Mehrfach anwendbar: ein vorhandener Hinweis wird ersetzt oder entfernt."""
+    Mehrfach anwendbar: ein vorhandener Hinweis wird ersetzt oder entfernt.
+    `shorten=False` laesst einen zu langen Text stehen; der Einstell-Auftrag lehnt ihn ab."""
     if not body:
         return body
     text, _ = split_image_note(body)
@@ -74,10 +75,10 @@ def with_image_note(body: str | None, item: InventoryItem, platform: str) -> str
     # Der Baustein zum Verkaufsmodus steht vor dem Hinweis und wird nie mitgekuerzt.
     text, sales_note = split_sales_note(text.rstrip())
     note = f"{sales_note}\n\n{_NOTE_START} (Quelle: {photo.source}), kein Foto des angebotenen Artikels."
-    if platform == ListingPlatform.KLEINANZEIGEN.value:
+    if shorten and platform == ListingPlatform.KLEINANZEIGEN.value:
         text = _make_room(text, note)
     return text + note
 
 
-def sync_image_note(listing: Listing, item: InventoryItem) -> None:
-    listing.body = with_image_note(listing.body, item, listing.platform)
+def sync_image_note(listing: Listing, item: InventoryItem, *, shorten: bool = True) -> None:
+    listing.body = with_image_note(listing.body, item, listing.platform, shorten=shorten)

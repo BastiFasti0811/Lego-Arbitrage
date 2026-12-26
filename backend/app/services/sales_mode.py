@@ -97,20 +97,67 @@ NOTES = {SalesMode.PRIVATE: PRIVATE_NOTE, SalesMode.COMMERCIAL: COMMERCIAL_NOTE}
 _WARRANTY = r"(?:garantie|gew(?:ä|ae)hrleistung|r(?:ü|ue)cknahme)"
 # Ein Satz, der beides nennt, in beliebiger Reihenfolge.
 _HAS_PRIVATE_NOTE = re.compile(rf"(?=[^.\n]*privatverkauf)(?=[^.\n]*{_WARRANTY})", re.IGNORECASE)
-# Was der Wechsel auf gewerblich entfernt: nur Saetze, die damit anfangen ("Privatverkauf, daher
-# keine Garantie …", "Keine Ruecknahme, da Privatverkauf"). Steckt der Hinweis mitten in einem
-# anderen Satz, bleibt der Text ganz und `text_problem` sperrt ihn.
+
+# Was der Wechsel auf gewerblich entfernt: nur ein vollstaendig bekannter Satz am Anfang eines
+# Absatzes. Ein Punkt allein beweist kein Satzende ("z.B.", "6.19 €"), deshalb wird nicht bis zum
+# naechsten Punkt geschnitten. Ein Satz mit "Gewaehrleistung" gilt nicht als bekannt: PRIVATE_NOTE
+# nennt sie nicht, beim Weg zurueck ginge sie verloren.
+_NOTE_WORD = r"(?:garantie|r(?:ü|ue)cknahme)"
+_NO_WARRANTY = (
+    rf"(?:keine|ohne)[ \t]+{_NOTE_WORD}"
+    rf"(?:(?:[ \t]*[/,][ \t]*|[ \t]+(?:und|oder|sowie)[ \t]+)(?:(?:keine|ohne)[ \t]+)?{_NOTE_WORD})*"
+)
 _PRIVATE_SENTENCE = re.compile(
-    rf"(?<![^.\n])[ \t]*(?=(?:privatverkauf|keine?)\b)(?=[^.\n]*privatverkauf)(?=[^.\n]*{_WARRANTY})[^.\n]+\.?",
+    r"(?P<gap>\A|\n[ \t\r]*\n)[ \t]*"
+    rf"(?:privatverkauf(?:[ \t]*[,:–-])?[ \t]+(?:(?:daher|deshalb|also)[ \t]+)?{_NO_WARRANTY}"
+    rf"|{_NO_WARRANTY},?[ \t]+(?:(?:da|weil|wegen)[ \t]+)?privatverkauf)"
+    r"(?:[.!](?=\s|\Z)|(?=[ \t]*(?:\n[ \t\r]*\n|\Z)))"
+    r"(?P<more>[ \t]*\n?[ \t]*(?=\S))?",
     re.IGNORECASE,
 )
-# Was in einer gewerblichen Anzeige nicht stehen bleiben darf, auch ausserhalb des Satzes.
-_PRIVATE_HINT = re.compile(rf"privat(?:verk(?:auf|äufer)|anbieter|person)|(?:keine?|ohne)\s+{_WARRANTY}", re.IGNORECASE)
+
+# Was in einer gewerblichen Anzeige nicht stehen bleiben darf. Eine Wortliste, keine Rechtspruefung:
+# Sie erkennt gaengige Formulierungen, nicht jede.
+_EXCLUDABLE = (
+    r"(?:garantie(?!karte|schein)|gew(?:ä|ae)hrleistung|(?:sach)?m(?:ä|ae)ngelhaftung"
+    r"|r(?:ü|ue)cknahme|r(?:ü|ue)ckgabe|umtausch)"
+)
+# Bis zum Satzende. Ein Punkt ohne Leerzeichen danach und ein Einschub in Kommas zaehlen zum Satz.
+_GAP = r"(?:[^.,;!?\n]|\.(?!\s)|,[^.,;!?\n]*,){0,60}?"
+# Zwischen "keine" und dem Wort stehen nur kleingeschriebene Woerter ("gesetzliche", "Haftung und"),
+# sonst schluege "Keine Raucherwohnung, Rücknahme möglich" an.
+_FILLER = r"(?:(?-i:[a-zäöüß]+)\s+|(?:haftung|anspruch|art)\s*[\s,/]\s*){0,3}"
+_PRIVATE_HINT = re.compile(
+    "|".join(
+        (
+            r"\bprivat(?:e[rnms]?\s+)?(?:verk(?:auf|äuf|aeuf)|anbieter|person)",
+            r"\bverk(?:auf|äuf|aeuf)\w*\s+(?:(?:erfolgt|ist|nur|rein)\s+){0,2}(?:(?:von|aus|als)\s+)?privat(?:er\s+hand)?\b",
+            r"\bvon\s+privat\s+an\b",
+            rf"\b(?:kein\w*|ohne|weder)\s+{_FILLER}{_EXCLUDABLE}",
+            rf"\bausschlu(?:ss|ß){_GAP}{_EXCLUDABLE}",
+            rf"\bausgeschlossen\s*(?:ist|sind|:){_GAP}{_EXCLUDABLE}",
+            rf"{_EXCLUDABLE}s?ausschlu(?:ss|ß)",
+            rf"{_EXCLUDABLE}{_GAP}(?<!nicht )\b(?:ausgeschlossen|ausgenommen|entf(?:ä|ae)llt|entfallen)\b",
+            rf"{_EXCLUDABLE}{_GAP}\bnicht\s+(?:m(?:ö|oe)glich|gew(?:ä|ae)hrt|(?:ü|ue)bernommen|gegeben|angeboten)\b",
+            rf"\bschlie(?:ß|ss)e\w*\b{_GAP}{_EXCLUDABLE}{_GAP}\baus\b",
+            rf"{_EXCLUDABLE}{_GAP}\bschlie(?:ß|ss)e\w*\b{_GAP}\baus\b",
+        )
+    ),
+    re.IGNORECASE,
+)
 _COMMERCIAL_LINE = re.compile(rf"^{COMMERCIAL_LABEL}\b", re.MULTILINE)
 
 
 def _is_commercial(body: str | None) -> bool:
     return bool(_COMMERCIAL_LINE.search(body or ""))
+
+
+def _without_private_sentence(body: str) -> str:
+    """Text ohne den privaten Satz, oder unveraendert, wenn danach noch ein Hinweis uebrig waere.
+
+    Dann laesst sich der Text nicht sicher umstellen: Er bleibt ganz, und `text_problem` sperrt ihn."""
+    text = _PRIVATE_SENTENCE.sub(lambda match: match["gap"] if match["more"] is not None else "", body)
+    return body if _PRIVATE_HINT.search(text) else text
 
 
 def with_sales_note(body: str | None, mode: SalesMode) -> str | None:
@@ -122,14 +169,16 @@ def with_sales_note(body: str | None, mode: SalesMode) -> str | None:
     if not body or not body.strip():
         return body
     if mode is SalesMode.COMMERCIAL:
-        text = re.sub(r"^[ \t]+", "", _PRIVATE_SENTENCE.sub("", body), flags=re.MULTILINE)
-        if _is_commercial(text):
-            return text
+        text = _without_private_sentence(body)
+        complete = _is_commercial(text)
     else:
-        text = body.replace(COMMERCIAL_NOTE, "")
-        if _is_commercial(text) or _HAS_PRIVATE_NOTE.search(text):
-            return text
-    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+        text = body.replace(f"\n\n{COMMERCIAL_NOTE}", "").replace(COMMERCIAL_NOTE, "")
+        complete = _is_commercial(text) or bool(_HAS_PRIVATE_NOTE.search(text))
+    if text != body:
+        text = text.strip("\n")
+    if complete:
+        return text
+    text = text.rstrip()
     return f"{text}\n\n{NOTES[mode]}" if text else NOTES[mode]
 
 

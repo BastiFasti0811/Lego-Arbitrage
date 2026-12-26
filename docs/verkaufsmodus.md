@@ -14,6 +14,9 @@ Ob privat oder gewerblich verkauft wird, entscheidet Sebastian mit dem Steuerber
 - Alle Entwürfe werden beim Umschalten umgestellt. Offene Einstell-Aufträge sperren den Wechsel, weil genau dieser Text freigegeben ist.
 - Laufende Anzeigen ändert die App nicht. Die Einstellungsseite zählt, wie viele nicht zum Modus passen.
 - Solange ein Platzhalter im Text steht oder die Kennzeichnung nicht passt, stellt die App den Entwurf nicht ein (eBay-API und Einstell-Auftrag). Von Hand kopieren geht weiter.
+- Beim Wechsel auf gewerblich entfernt die App nur einen vollständig bekannten Satz am Anfang eines Absatzes („Privatverkauf, keine Garantie/Rücknahme.“ und die Varianten aus den Entwürfen). Steht der Hinweis in einem anderen Satz, geht der Satz weiter („…, Abholung z.B. in Köln“) oder nennt er die Gewährleistung, bleibt der ganze Text stehen und ist gesperrt, bis er von Hand angepasst ist.
+- Gewerblich gesperrt sind gängige Hinweise auf Privatverkauf („Privater Verkauf“, „Verkauf von privat“) und gängige Ausschlüsse von Garantie, Gewährleistung, Mängelhaftung, Rücknahme, Rückgabe und Umtausch („keine …“, „ohne …“, „Ausschluss …“, „… ausgeschlossen“, „… nicht möglich“). Das ist eine Wortliste (`_PRIVATE_HINT`), keine Rechtsprüfung: Anders formulierte Ausschlüsse erkennt sie nicht.
+- Der Wechsel kürzt keinen Text. Wird ein Kleinanzeigen-Text durch den gewerblichen Baustein länger als 4000 Zeichen, lehnt der Einstell-Auftrag ihn ab.
 - Wer die Platzhalter durch geprüfte Texte ersetzt hat, behält sie: Ein Wechsel auf privat löscht sie nicht, sondern sperrt den Entwurf, bis der Text angepasst ist.
 
 ## Woher die Texte kommen

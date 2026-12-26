@@ -1,5 +1,6 @@
 """Verkaufsmodus privat/gewerblich (#51): Umschalten aendert Gebuehren und Texte."""
 
+import time
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
@@ -124,6 +125,107 @@ def test_a_hint_inside_another_sentence_is_not_cut_out_but_blocked():
     assert "Privatverkauf" in text_problem(commercial.replace(COMMERCIAL_NOTE, VETTED), COMMERCIAL)
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Privatverkauf, keine Rücknahme, Abholung z.B. in Köln möglich.",
+        "Privatverkauf, keine Garantie, Versand 6.19 € möglich.",
+        "Privatverkauf, keine Garantie, Preis inkl. Versand.",
+        "Privatverkauf, keine Rücknahme, Gewicht ca. 2 kg.",
+        "Keine Raucherwohnung, Privatverkauf ohne Rücknahme.",
+        "Privatverkauf, keine Garantie/Rücknahme/Gewährleistung.",  # der Baustein nennt sie nicht
+        "Privatverkauf, keine Garantie/Rücknahme\nund kein Umtausch.",  # Satz geht weiter
+        "Abholung bzw. Privatverkauf, keine Garantie.",
+        "Dies ist ein\nPrivatverkauf, keine Garantie.",
+        "Privatverkauf, keine Garantie, Abholung z.B. Köln.\n\nPrivatverkauf, keine Garantie/Rücknahme.",
+    ],
+)
+@pytest.mark.parametrize("frame", ["{}", "LEGO 75192, ca. 7.500 Teile.\n\n\n  - inkl. OVP\n\n{}\n\nGruß"])
+def test_a_sentence_that_cannot_be_replaced_safely_stays_and_is_blocked(frame, body):
+    body = frame.format(body)
+    commercial = with_sales_note(body, COMMERCIAL)
+    assert commercial == f"{body}\n\n{COMMERCIAL_NOTE}"
+    assert with_sales_note(commercial, COMMERCIAL) == commercial
+    assert "Privatverkauf" in text_problem(commercial.replace(COMMERCIAL_NOTE, VETTED), COMMERCIAL)
+    assert with_sales_note(commercial, PRIVATE) == body
+
+
+@pytest.mark.parametrize(
+    "sentence", [PRIVATE_NOTE, "Keine Rücknahme, da Privatverkauf.", "Privatverkauf ohne Garantie"]
+)
+def test_round_trip_keeps_everything_around_a_replaced_sentence(sentence):
+    text = "Maße z.B. 30 cm, inkl. OVP, ca. 2 kg, Versand 6.19 €.\n\n\n  - Keine Raucherwohnung."
+    commercial = with_sales_note(f"{text}\n\n{sentence}\n\nAbholung z.B. in Köln.", COMMERCIAL)
+    assert commercial == f"{text}\n\nAbholung z.B. in Köln.\n\n{COMMERCIAL_NOTE}"
+    assert with_sales_note(commercial, PRIVATE) == f"{text}\n\nAbholung z.B. in Köln.\n\n{PRIVATE_NOTE}"
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        # Aufzaehlung aus dem Review zu PR #78
+        "Verkauf unter Ausschluss jeglicher Gewährleistung.",
+        "Ausschluss jeglicher Gewährleistung",
+        "Die Gewährleistung ist ausgeschlossen.",
+        "Gewährleistung ist ausgeschlossen",
+        "Keine gesetzliche Gewährleistung.",
+        "Garantie und Rücknahme sind ausgeschlossen.",
+        "Rücknahme ausgeschlossen.",
+        "Keinerlei Garantie und Rücknahme.",
+        "Privater Verkauf.",
+        "Verkauf von privat.",
+        "Keine Garantie.",
+        "Keine Garantie oder Rücknahme.",
+        # naheliegende Varianten
+        "VERKAUF UNTER AUSSCHLUß DER GEWAEHRLEISTUNG",
+        "Gewährleistungsausschluss",
+        "Ausgeschlossen sind Garantie und Rücknahme.",
+        "Ich schließe jegliche Gewährleistung aus.",
+        "Die Gewährleistung schließe ich hiermit aus.",
+        "Die Gewährleistung, auch die gesetzliche, ist ausgeschlossen.",
+        "Rücknahme nicht möglich.",
+        "Keine Haftung, Garantie oder Rücknahme.",
+        "Weder Garantie noch Umtausch.",
+        "Ohne jede Sachmängelhaftung.",
+        "Verkauf erfolgt von privat.",
+        "Von privat an privat.",
+        "Privatperson",
+    ],
+)
+def test_commercial_text_with_an_exclusion_is_blocked(phrase):
+    problem = text_problem(f"LEGO 75192.\n\n{phrase}\n\n{VETTED}", COMMERCIAL)
+    assert problem is not None and "schließt Garantie/Rücknahme aus" in problem
+    assert text_problem(f"LEGO 75192.\n\n{phrase}", PRIVATE) is None
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Keine Raucherwohnung.",
+        "Keine Raucherwohnung, Rücknahme möglich.",
+        "Keine Kratzer. Garantie 12 Monate.",
+        "Ohne Garantiekarte.",
+        "Aus privater Sammlung, von privat gekauft.",
+        "Raucherfreier Privathaushalt.",
+        "Es gilt die gesetzliche Gewährleistung.",
+        "Die Gewährleistung ist nicht ausgeschlossen.",
+        "Rücknahme ausschließlich innerhalb von 14 Tagen.",
+        "Rücknahme 14 Tage, Versand ins Ausland ausgeschlossen.",
+        "Rücknahme 14 Tage\nVersand ins Ausland ausgeschlossen",
+        "Wir übernehmen keine Haftung für externe Links.",
+    ],
+)
+def test_harmless_commercial_text_is_not_blocked(phrase):
+    assert text_problem(f"LEGO 75192.\n\n{phrase}\n\n{VETTED}", COMMERCIAL) is None
+
+
+def test_exclusion_check_stays_fast_on_long_texts():
+    text = "Keine Garantie" + "karte, keine Rücknahm, Gewährleistung, ausschluss " * 80
+    started = time.perf_counter()
+    text_problem(f"{VETTED}\n{text}", COMMERCIAL)
+    assert time.perf_counter() - started < 1
+
+
 def test_vetted_legal_text_is_never_deleted():
     body = f"LEGO 75192.\n\n{VETTED}"
     assert text_problem(body, COMMERCIAL) is None
@@ -160,6 +262,19 @@ async def test_switching_changes_draft_text_and_floor_and_back(db, photo_root):
     await _switch(db, "private")
     assert draft.body == f"{before}\n\n{PRIVATE_NOTE}"
     assert cost_floor(item, "EBAY", 6.99, await load_rules(db)) == 556.99
+
+
+async def test_switching_never_shortens_a_long_draft_with_image_note(db, photo_root):
+    draft, item = _draft(db, photo_root, platform="KLEINANZEIGEN")
+    item.photos.append(InventoryPhoto(kind="official", source="Rebrickable", sort_order=9, filename="b.jpg"))
+    text = ("Wort " * 1000)[: KA_BODY_MAX - 180].rstrip()
+    before = draft.body = with_image_note(with_sales_note(text, PRIVATE), item, "KLEINANZEIGEN")
+    await db.commit()
+    assert before.startswith(f"{text}\n\n{PRIVATE_NOTE}\n\nHinweis: ")
+    await _switch(db, "commercial")
+    assert draft.body.startswith(f"{text}\n\n{COMMERCIAL_NOTE}\n\nHinweis: ") and len(draft.body) > KA_BODY_MAX
+    await _switch(db, "private")
+    assert draft.body == before
 
 
 async def test_running_ads_keep_their_text_and_are_counted(db, photo_root, fake):

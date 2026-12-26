@@ -260,7 +260,8 @@ async def switch_drafts(session: AsyncSession, mode: SalesMode) -> int:
     for listing in rows.scalars():
         before = listing.body
         listing.body = with_sales_note(before, mode)
-        sync_image_note(listing, listing.item)
+        # Nicht kuerzen: Der Weg zurueck braechte den abgeschnittenen Text nicht wieder.
+        sync_image_note(listing, listing.item, shorten=False)
         changed += listing.body != before
     return changed
 
