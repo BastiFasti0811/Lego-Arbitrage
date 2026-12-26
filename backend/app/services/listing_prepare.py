@@ -132,8 +132,11 @@ def start_price(item: InventoryItem, now: datetime, rules: PricingRules = DEFAUL
         price, basis = item.buy_price * 1.5, "Einkaufspreis"
     else:
         return None
-    age = ", veraltet" if stale else ""
-    note = f"Zu wenig Daten ({count} von {rules.min_sample} Verkäufen{age}): Schätzung aus {basis}, bitte prüfen"
+    if stale and count >= rules.min_sample:
+        why = f"Verkaufsdaten veraltet ({count} Verkäufe)"
+    else:
+        why = f"Zu wenig Daten ({count} von {rules.min_sample} Verkäufen{', veraltet' if stale else ''})"
+    note = f"{why}: Schätzung aus {basis}, bitte prüfen"
     return StartPrice(price=round(price, 2), note=note, from_sales=False)
 
 

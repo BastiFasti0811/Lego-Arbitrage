@@ -48,7 +48,7 @@ async def _check_async(now: datetime | None = None) -> dict:
         # in der App und kommen morgen als "weiter offen" erneut.
         await session.commit()
         if plan.new_pairs and (await load_auto_pricing(session)).active:
-            await apply_automatic_drops(session, plan, now, rules)
+            await apply_automatic_drops(session, plan, now)
 
         sent = False
         if plan.has_news:

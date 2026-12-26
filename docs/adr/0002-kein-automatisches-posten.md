@@ -37,6 +37,7 @@ Der Delta-Prompt vom 22.12.2026 (#48) sieht eine Preisautomatik vor. Bisher brau
 - **Ab Werk aus:** Einstellung `auto_pricing`. Sie wirkt erst, wenn Sebastian 20 Senkungsvorschläge einzeln übernommen hat.
 - **Nur Preissenkungen nach Regel** (21 Tage, 5 %, einmal pro Woche, nie unter der Kosten-Untergrenze) und nur bei Angeboten, die über die Sell API laufen. Einstellen und Beenden brauchen weiter die Bestätigung je Aktion.
 - **`EBAY_DRY_RUN` geht vor:** Im Testmodus bleibt es beim Vorschlag, ebenso wenn eBay ablehnt.
+- **Klicks gehen vor:** Direkt vor jedem eBay-Aufruf sperrt der Lauf Posten und Listing, lädt sie neu und prüft die Regel noch einmal. Passt der Vorschlag nicht mehr, entfällt die Senkung.
 - **Kleinanzeigen bleibt Handarbeit.**
 
 Umsetzung: `app/services/auto_pricing.py`, aufgerufen vom Tages-Check.

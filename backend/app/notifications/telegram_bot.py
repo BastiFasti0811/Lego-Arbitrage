@@ -587,6 +587,7 @@ def format_listing_check(plan) -> str:
                 f"• {new}{_listing_link(entry)} ({_listing_facts(entry)}): "
                 f"{_price(entry.current_price)} → <b>{_price(entry.suggested_price)} €</b>"
                 + (f"\n  <i>{html.escape(entry.reason)}</i>" if entry.reason else "")
+                + (f"\n  ⚠️ Automatik gescheitert: {html.escape(entry.auto_error)}" if entry.auto_error else "")
             )
         blocks.append(lines)
     if plan.applied:

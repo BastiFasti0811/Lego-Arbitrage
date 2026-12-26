@@ -36,6 +36,7 @@ from app.services.ebay_api import (
     is_configured,
 )
 from app.services.listing_check import days_online, item_label
+from app.services.listing_lock import lock_listing
 from app.services.listing_prepare import (
     ListingPrepareError,
     activate_draft,
@@ -54,6 +55,7 @@ from app.services.listing_rules import (
     dismiss_suggestion,
     effective_floor,
     evaluate_drop,
+    has_interest,
     is_at_floor,
     is_snoozed,
     snooze_suggestion,
@@ -227,6 +229,14 @@ async def _get_listing(item_id: int, listing_id: int, session: AsyncSession) -> 
     return listing
 
 
+async def _lock_listing(item_id: int, listing_id: int, session: AsyncSession) -> tuple[InventoryItem, Listing]:
+    """Fuer Routen, die Preis, Status oder Vorschlag pruefen und dann schreiben."""
+    item, listing = await lock_listing(session, item_id, listing_id)
+    if item is None or listing is None:
+        raise HTTPException(status_code=404, detail="Listing nicht gefunden")
+    return item, listing
+
+
 def _reject_unconfirmed_draft(item: InventoryItem) -> None:
     if item.status == InventoryStatus.DRAFT.value:
         raise HTTPException(status_code=400, detail="Entwurf zuerst bestaetigen")
@@ -257,14 +267,13 @@ def _ebay_http_error(exc: EbayError) -> HTTPException:
     return HTTPException(status_code=502, detail=exc.detail)
 
 
-async def _push_ebay_price(listing: Listing, new_price: float, session: AsyncSession, confirmed: bool) -> None:
+async def _push_ebay_price(listing: Listing, item: InventoryItem, new_price: float, confirmed: bool) -> None:
     """Preisaenderung eines per API eingestellten eBay-Angebots zuerst zu eBay
     schicken; lehnt eBay ab, bleibt der Preis in der App unveraendert."""
     if not ebay_listing.is_api_listing(listing) or listing.status != ListingStatus.ACTIVE.value:
         return
     if new_price == listing.current_price:
         return
-    item = await _get_item(listing.item_id, session)
     try:
         async with ebay_client(confirmed) as client:
             await ebay_listing.push_price(listing, item, new_price, client)
@@ -494,7 +503,7 @@ async def update_listing(
     confirm_ebay: bool = False,
     session: AsyncSession = Depends(get_session),
 ):
-    listing = await _get_listing(item_id, listing_id, session)
+    item, listing = await _lock_listing(item_id, listing_id, session)
     if listing.status not in OPEN_LISTING_STATUSES:
         raise HTTPException(status_code=400, detail="Beendete Listings sind Historie und unveraenderlich")
 
@@ -551,7 +560,7 @@ async def update_listing(
         listing.current_price = data.current_price
         listing.price_note = None
     elif data.current_price is not None:
-        await _push_ebay_price(listing, data.current_price, session, confirm_ebay)
+        await _push_ebay_price(listing, item, data.current_price, confirm_ebay)
         change = apply_price_change(
             listing,
             data.current_price,
@@ -576,7 +585,7 @@ async def end_listing(
 
     Ein per API eingestelltes Angebot wird auf eBay zurueckgezogen und mit seinen
     Bestellungen abgeglichen. War es schon verkauft, ist das Listing danach SOLD."""
-    listing = await _get_listing(item_id, listing_id, session)
+    _item, listing = await _lock_listing(item_id, listing_id, session)
     if listing.status not in OPEN_LISTING_STATUSES:
         raise HTTPException(status_code=400, detail="Listing ist bereits beendet")
     found = ebay_listing.SyncResult()
@@ -626,13 +635,16 @@ async def delete_listing(item_id: int, listing_id: int, session: AsyncSession = 
 # ── Anpassungsvorschlaege (Tages-Check, PR 3) ─────────────────────────
 
 
-async def _get_open_suggestion(item_id: int, listing_id: int, session: AsyncSession) -> Listing:
-    listing = await _get_listing(item_id, listing_id, session)
+async def _lock_open_suggestion(
+    item_id: int, listing_id: int, session: AsyncSession
+) -> tuple[InventoryItem, Listing]:
+    """Unter der Sperre geprueft: Von zwei gleichzeitigen Klicks bekommt der zweite 400."""
+    item, listing = await _lock_listing(item_id, listing_id, session)
     if listing.status != ListingStatus.ACTIVE.value:
         raise HTTPException(status_code=400, detail="Vorschlaege gibt es nur fuer aktive Listings")
     if listing.suggested_price is None:
         raise HTTPException(status_code=400, detail="Kein offener Preisvorschlag")
-    return listing
+    return item, listing
 
 
 @router.post("/{item_id}/listings/{listing_id}/suggestion/accept", response_model=ListingResponse)
@@ -641,21 +653,30 @@ async def accept_suggestion(
 ):
     """"Uebernommen": Sebastian hat den Preis in der Anzeige selbst geaendert.
     Setzt current_price, schreibt das Price-Change-Event, plant neu."""
-    listing = await _get_open_suggestion(item_id, listing_id, session)
+    item, listing = await _lock_open_suggestion(item_id, listing_id, session)
     new_price = listing.suggested_price
+    # Seit dem Vorschlag kann sich alles geaendert haben, worauf er beruht.
+    if item.status != InventoryStatus.HOLDING.value:
+        raise HTTPException(status_code=400, detail="Der Artikel ist nicht mehr im Bestand — Preis bleibt")
+    if has_interest(listing):
+        raise HTTPException(
+            status_code=400, detail="Die Anzeige hat Aufrufe oder Beobachter, der Preis bleibt — bitte verwerfen"
+        )
     if listing.min_price is not None and new_price < listing.min_price:
         raise HTTPException(status_code=400, detail="Vorschlag liegt unter der Schmerzgrenze")
-    # Einkaufspreis, Versandtarif oder Marge koennen sich seit dem Vorschlag geaendert haben.
-    item = await _get_item(item_id, session)
     rules = await load_rules(session)
     shipping_cost = await shipping_cost_for(session, item, listing.current_price)
     costs = cost_floor(item, listing.platform, shipping_cost, rules)
-    if costs is not None and new_price < costs:
+    if costs is None:
+        raise HTTPException(
+            status_code=400, detail="Ohne Einkaufspreis keine Preissenkung — Einkaufspreis eintragen oder verwerfen"
+        )
+    if new_price < costs:
         raise HTTPException(
             status_code=400, detail=f"Vorschlag liegt unter der Kosten-Untergrenze ({costs:.2f} €) — bitte verwerfen"
         )
     old_price = listing.current_price
-    await _push_ebay_price(listing, new_price, session, confirm_ebay)
+    await _push_ebay_price(listing, item, new_price, confirm_ebay)
     change = apply_price_change(
         listing,
         new_price,
@@ -675,7 +696,7 @@ async def accept_suggestion(
 @router.post("/{item_id}/listings/{listing_id}/suggestion/snooze", response_model=ListingResponse)
 async def snooze_listing_suggestion(item_id: int, listing_id: int, session: AsyncSession = Depends(get_session)):
     """"Spaeter": Vorschlag bleibt offen, 3 Tage keine Erinnerung."""
-    listing = await _get_open_suggestion(item_id, listing_id, session)
+    _item, listing = await _lock_open_suggestion(item_id, listing_id, session)
     snooze_suggestion(listing, datetime.now(UTC))
     await session.commit()
     await session.refresh(listing)
@@ -686,7 +707,7 @@ async def snooze_listing_suggestion(item_id: int, listing_id: int, session: Asyn
 @router.post("/{item_id}/listings/{listing_id}/suggestion/dismiss", response_model=ListingResponse)
 async def dismiss_listing_suggestion(item_id: int, listing_id: int, session: AsyncSession = Depends(get_session)):
     """"Verwerfen": Vorschlag weg, Preis bleibt, naechster Check in einem Intervall."""
-    listing = await _get_open_suggestion(item_id, listing_id, session)
+    _item, listing = await _lock_open_suggestion(item_id, listing_id, session)
     dismiss_suggestion(listing, datetime.now(UTC))
     await session.commit()
     await session.refresh(listing)

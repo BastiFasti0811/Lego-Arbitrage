@@ -50,6 +50,7 @@ class CheckEntry:
     reason: str | None = None
     days_online: int | None = None
     is_new: bool = False
+    auto_error: str | None = None  # warum die Automatik auf eBay gescheitert ist
 
 
 @dataclass

@@ -972,8 +972,8 @@ async def test_patch_price_on_draft_listing_sets_price_without_price_change(monk
     # Ein Entwurf hat keinen alten Preis (current_price None); apply_price_change
     # schrieb dann eine ListingPriceChange mit old_price=None -> NOT NULL -> 500.
     listing = _listing(status=ListingStatus.DRAFT.value, current_price=None, min_price=None)
-    # Zweite Abfrage: kein offener Einstell-Auftrag fuer den Entwurf.
-    session = _FakeSession(fetch_results=[listing, None])
+    # Posten und Listing gesperrt laden, dann: kein offener Einstell-Auftrag fuer den Entwurf.
+    session = _FakeSession(fetch_results=[_item(), listing, None])
 
     response = await update_listing(item_id=1, listing_id=1, data=ListingUpdate(current_price=60.0), session=session)
 

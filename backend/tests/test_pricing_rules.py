@@ -233,7 +233,8 @@ def test_four_sales_are_only_a_proposal_with_a_note():
 
 def test_old_sales_do_not_count():
     proposal = start_price(_item(sample=9, age_days=8), NOW)
-    assert proposal.from_sales is False and "veraltet" in proposal.note
+    assert proposal.from_sales is False
+    assert proposal.note.startswith("Verkaufsdaten veraltet (9 Verkäufe)")  # genug, nur zu alt
     assert proposal.price == 60.0  # 1,5-facher Einkaufspreis
 
 

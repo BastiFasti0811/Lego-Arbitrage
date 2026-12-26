@@ -176,6 +176,11 @@ def is_snoozed(listing, now: datetime) -> bool:
     return snoozed_until is not None and snoozed_until > now
 
 
+def has_interest(listing) -> bool:
+    """Aufrufe oder Beobachter sperren die Senkung."""
+    return (listing.view_count or 0) > 0 or (listing.watcher_count or 0) > 0
+
+
 def last_change_at(listing) -> datetime | None:
     return max((as_utc(change.changed_at) for change in listing.price_changes or []), default=None)
 
@@ -209,7 +214,7 @@ def evaluate_drop(
     floor = effective_floor(listing, costs)
     if price <= floor:
         return DropDecision(block=DropBlock.AT_FLOOR)
-    if (listing.view_count or 0) > 0 or (listing.watcher_count or 0) > 0:
+    if has_interest(listing):
         return DropDecision(block=DropBlock.INTEREST)
     drops = count_drops(listing)
     if drops >= rules.max_drops:
