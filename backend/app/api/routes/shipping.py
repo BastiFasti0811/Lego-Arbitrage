@@ -13,6 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.domain.shipping import Carrier, Comparison, Parcel, Tariff, check_table, compare, packed
 from app.models import get_session
 from app.models.inventory import InventoryItem
+from app.models.listing import ListingPlatform
+from app.services.listing_rules import cost_floor, default_min_price
+from app.services.pricing_rules import load_rules
 from app.services.shipping import SET_BOXES, ParcelSource, resolve_parcel, today
 from app.services.shipping_tariffs import load_tariffs, reset_tariffs, save_tariffs
 
@@ -61,6 +64,8 @@ class ItemShippingResponse(BaseModel):
     source: ParcelSource | None  # None: keine Masse bekannt
     source_url: str | None = None
     comparison: ComparisonResponse | None = None
+    # Vorschlag fuer die Schmerzgrenze je Plattform, None ohne Einkaufspreis.
+    min_price: dict[ListingPlatform, float | None] = {}
 
 
 class ParcelUpdate(BaseModel):
@@ -176,12 +181,14 @@ async def _get_item(item_id: int, session: AsyncSession) -> InventoryItem:
 
 async def _item_response(item: InventoryItem, value: float | None, session: AsyncSession) -> ItemShippingResponse:
     resolved = await resolve_parcel(session, item)
-    if resolved is None:
-        return ItemShippingResponse(source=None)
+    comparison = await _compare(session, resolved.parcel, value) if resolved else None
+    rules = await load_rules(session)
+    floors = {p: cost_floor(item, p.value, comparison.cost if comparison else None, rules) for p in ListingPlatform}
     return ItemShippingResponse(
-        source=resolved.source,
-        source_url=resolved.source_url,
-        comparison=await _compare(session, resolved.parcel, value),
+        source=resolved.source if resolved else None,
+        source_url=resolved.source_url if resolved else None,
+        comparison=comparison,
+        min_price={p: default_min_price(value, floor) if value else floor for p, floor in floors.items()},
     )
 
 

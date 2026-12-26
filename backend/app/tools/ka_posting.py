@@ -33,6 +33,7 @@ from app.models.listing import Listing
 from app.models.listing_posting_job import OPEN_POSTING_STATUSES, ListingPostingJob
 from app.services import ka_posting
 from app.services.ka_posting import PostingError
+from app.services.pricing_rules import load_rules
 from app.services.shipping import shipping_cost_for
 
 PHOTO_STORAGE_ROOT = Path(settings.media_root) / "inventory_photos"
@@ -127,7 +128,8 @@ async def cmd_done(session, now: datetime, job_id: int, url: str, export_root: P
     shipping_cost = None
     if job.listing is not None:
         shipping_cost = await shipping_cost_for(session, job.listing.item, job.listing.current_price)
-    ka_posting.mark_posted(job, job.listing.item, url, now, shipping_cost=shipping_cost)
+    rules = await load_rules(session)
+    ka_posting.mark_posted(job, job.listing.item, url, now, shipping_cost=shipping_cost, rules=rules)
     await session.commit()
     _cleanup(job_id, export_root)
     return _job_dict(job)

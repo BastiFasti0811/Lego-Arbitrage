@@ -55,6 +55,25 @@ const FIELD_CONFIG = [
       { key: "ka_autopost_without_approval", label: "Ohne Freigabe je Anzeige einstellen", type: "checkbox" },
     ],
   },
+  {
+    category: "pricing",
+    title: "Preisregeln",
+    description:
+      "Tage und Prozent gelten für neue Anzeigen, alles andere sofort. Automatisch gesenkt wird nur auf eBay, erst nach " +
+      "20 einzeln bestätigten Vorschlägen und nie unter Einkauf, Marge, Versand und Gebühren.",
+    enabled: true,
+    fields: [
+      { key: "auto_pricing", label: "Preise auf eBay automatisch senken", type: "checkbox" },
+      { key: "pricing_first_drop_days", label: "Erste Senkung nach Tagen", type: "number" },
+      { key: "pricing_drop_percent", label: "Senkung (%)", type: "number" },
+      { key: "pricing_days_between_drops", label: "Tage zwischen zwei Senkungen (mindestens 7)", type: "number" },
+      { key: "pricing_max_drops", label: "Höchstzahl Senkungen je Anzeige", type: "number" },
+      { key: "pricing_min_margin_percent", label: "Mindestmarge auf den Einkaufswert (%)", type: "number" },
+      { key: "pricing_min_sample", label: "Mindestzahl Verkäufe für den Startpreis (mindestens 5)", type: "number" },
+      { key: "pricing_start_discount_percent", label: "Sicherheitsabschlag Startpreis (%)", type: "number" },
+      { key: "pricing_round_step", label: "Rundung auf volle … €", type: "number" },
+    ],
+  },
 ];
 
 function isTruthy(value) {

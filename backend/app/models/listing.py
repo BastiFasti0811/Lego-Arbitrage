@@ -28,6 +28,12 @@ class ListingStatus(StrEnum):
     SOLD = "SOLD"
 
 
+class PriceChangeSource(StrEnum):
+    MANUAL = "MANUAL"  # von Hand geaendert
+    SUGGESTION = "SUGGESTION"  # Vorschlag des Tages-Checks, von Sebastian bestaetigt
+    AUTO = "AUTO"  # vom Tages-Check selbst gesenkt (Schalter auto_pricing)
+
+
 class PriceType(StrEnum):
     VB = "VB"
     FIXED = "FIXED"
@@ -83,9 +89,19 @@ class Listing(Base):
     ebay_offer_id: Mapped[str | None] = mapped_column(String(40))
     ebay_listing_id: Mapped[str | None] = mapped_column(String(40))
 
-    # Anpassungsregel (Tages-Check nutzt sie ab PR 3)
-    check_interval_days: Mapped[int] = mapped_column(Integer, nullable=False, server_default="14")
-    price_drop_percent: Mapped[float] = mapped_column(Float, nullable=False, server_default="10")
+    # Wie der Entwurfspreis zustande kam, solange ihn niemand bestaetigt hat
+    # ("Median aus 7 Verkaeufen", "zu wenig Daten"). NULL: Preis von Hand.
+    price_note: Mapped[str | None] = mapped_column(Text)
+
+    # Aufrufe und Beobachter auf der Plattform. NULL: nicht bekannt. Noch fuellt
+    # sie nichts automatisch; ueber 0 sperren sie die Preissenkung (#48).
+    view_count: Mapped[int | None] = mapped_column(Integer)
+    watcher_count: Mapped[int | None] = mapped_column(Integer)
+    engagement_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # Anpassungsregel: Tage bis zur ersten Senkung, Prozent je Senkung, eigene Untergrenze
+    check_interval_days: Mapped[int] = mapped_column(Integer, nullable=False, server_default="21")
+    price_drop_percent: Mapped[float] = mapped_column(Float, nullable=False, server_default="5")
     min_price: Mapped[float | None] = mapped_column(Float)
 
     next_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -116,6 +132,9 @@ class ListingPriceChange(Base):
     changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     old_price: Mapped[float] = mapped_column(Float, nullable=False)
     new_price: Mapped[float] = mapped_column(Float, nullable=False)
+    # NULL nur bei Aenderungen aus der Zeit vor #48.
+    reason: Mapped[str | None] = mapped_column(Text)
+    source: Mapped[str | None] = mapped_column(String(20))  # PriceChangeSource
 
     listing: Mapped["Listing"] = relationship(back_populates="price_changes")
 

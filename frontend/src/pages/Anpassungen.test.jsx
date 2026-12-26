@@ -53,3 +53,16 @@ it("zieht ein API-Angebot erst nach der Bestätigung zurück (#49)", async () =>
   await userEvent.click(button);
   expect(api.endListing).toHaveBeenCalledWith(21, listing.id, true);
 });
+
+it("nennt den Grund ohne Senkung und den Stand der Automatik (#48)", async () => {
+  const entry = (id, block) => ({ item_id: id, item_label: `Posten ${id}`, floor: 61.99, block, listing: { ...active("EBAY"), id } });
+  api.dueAdjustments.mockResolvedValue({
+    blocked: [entry(1, "NO_PURCHASE_PRICE"), entry(2, "INTEREST")],
+    auto_pricing: { enabled: true, confirmed: 3, required: 20, active: false },
+  });
+  renderPage();
+
+  expect(await screen.findByText(/Einkaufspreis fehlt/)).toBeInTheDocument();
+  expect(screen.getByText(/Aufrufe oder Beobachter vorhanden/)).toBeInTheDocument();
+  expect(screen.getByText("Automatik wartet: 3 von 20 Vorschlägen bestätigt.")).toBeInTheDocument();
+});

@@ -22,6 +22,7 @@ from app.models.listing import ListingPlatform, ListingStatus
 from app.notifications.delivery import require_delivery
 from app.notifications.telegram_bot import send_listing_pack
 from app.services.listing_prepare import ListingPrepareError, draft_price, prepare_listing_draft
+from app.services.pricing_rules import DEFAULT_RULES, PricingRules, load_rules
 from app.tasks.async_runner import run_async as _run_async
 from app.tasks.celery_app import celery_app
 
@@ -44,6 +45,7 @@ class PackEntry:
     price: float
     price_type: str
     text_source: str
+    price_note: str | None = None
     storage_location: str | None = None
     photo_paths: list[Path] = field(default_factory=list)
     # Das letzte Bild in photo_paths ist das offizielle Set-Bild, kein eigenes Foto.
@@ -55,7 +57,7 @@ def is_unlisted(item: InventoryItem) -> bool:
     return not any(listing.status in _RUNNING for listing in item.listings)
 
 
-def pick_pack_candidates(items, limit: int = PACK_SIZE) -> list[InventoryItem]:
+def pick_pack_candidates(items, limit: int = PACK_SIZE, rules: PricingRules = DEFAULT_RULES) -> list[InventoryItem]:
     """Fotos zuerst (ohne Foto laesst sich nichts einstellen), dann der hoechste
     Preisvorschlag: bei gleicher Arbeit bringt der teurere Posten mehr."""
     eligible = [
@@ -64,9 +66,11 @@ def pick_pack_candidates(items, limit: int = PACK_SIZE) -> list[InventoryItem]:
         if item.status == InventoryStatus.HOLDING.value
         and item.item_type == InventoryItemType.LEGO.value
         and is_unlisted(item)
-        and draft_price(item, None, None) is not None
+        and draft_price(item, None, None, rules) is not None
     ]
-    eligible.sort(key=lambda item: (0 if own_photos(item) else 1, -(draft_price(item, None, None) or 0), item.id))
+    eligible.sort(
+        key=lambda item: (0 if own_photos(item) else 1, -(draft_price(item, None, None, rules) or 0), item.id)
+    )
     return eligible[:limit]
 
 
@@ -97,9 +101,10 @@ async def _pack_async() -> dict:
         items = result.scalars().all()
         unlisted_total = sum(1 for item in items if is_unlisted(item))
 
-        for item in pick_pack_candidates(items):
+        rules = await load_rules(session)
+        for item in pick_pack_candidates(items, rules=rules):
             try:
-                prepared = await prepare_listing_draft(item, PACK_PLATFORM)
+                prepared = await prepare_listing_draft(item, PACK_PLATFORM, rules=rules)
             except ListingPrepareError as exc:
                 logger.info("listing_pack.skipped", item_id=item.id, reason=exc.detail)
                 continue
@@ -125,6 +130,7 @@ async def _pack_async() -> dict:
                     price=listing.current_price,
                     price_type=listing.price_type,
                     text_source=prepared.text_source.value,
+                    price_note=listing.price_note,
                     storage_location=item.storage_location,
                     photo_paths=photo_paths,
                     has_official_image=has_official_image,

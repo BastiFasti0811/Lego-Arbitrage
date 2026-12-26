@@ -215,3 +215,30 @@ describe("Sendungsnummer an eBay (#49)", () => {
     expect(screen.queryByText("Sendungsnummer an eBay melden")).toBeNull();
   });
 });
+
+describe("Preisregeln (#48)", () => {
+  it("zeigt den Grund jeder Preisänderung, Altbestand ohne Grund", async () => {
+    api.listListings.mockResolvedValue([
+      offer({
+        price_changes: [
+          { id: 1, changed_at: "2026-10-01T10:00:00Z", old_price: 110, new_price: 100, reason: null },
+          { id: 2, changed_at: "2026-12-01T10:00:00Z", old_price: 100, new_price: 95, reason: "30 Tage online" },
+        ],
+      }),
+    ]);
+    renderManager();
+    expect(await screen.findByText(/100 € → 95 € · 30 Tage online/)).toBeInTheDocument();
+    expect(screen.getByText(/110 € → 100 €$/)).toBeInTheDocument();
+  });
+
+  it("zeigt am Entwurf den Vermerk zum Preis und die Untergrenze der Plattform", async () => {
+    api.itemShipping.mockResolvedValue({ comparison: null, source: null, min_price: { EBAY: 73.58, KLEINANZEIGEN: 61.99 } });
+    api.ebayStatus?.mockResolvedValue({ configured: false });
+    api.listListings.mockResolvedValue([
+      offer({ status: "DRAFT", current_price: 100, price_note: "Zu wenig Daten (2 von 5 Verkäufen)" }),
+    ]);
+    renderManager();
+    expect(await screen.findByText(/Zu wenig Daten \(2 von 5 Verkäufen\)/)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText("Vorschlag: 73.58")).toBeInTheDocument();
+  });
+});

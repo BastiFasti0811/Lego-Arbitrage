@@ -37,7 +37,7 @@ Hermes XXL (33,99 €, ebenfalls nur mit Abholung) ist nicht erfasst. DPD Classi
 
 ## Schmerzgrenze
 
-Vorschlag = 70 % vom Startpreis + günstigste Empfehlung, höchstens der Startpreis. Ohne Paketmaße bleibt es bei 70 %. Eine eigene Schmerzgrenze geht immer vor, laufende Listings ändern sich nicht. Die vollständige Preisregel (Einkauf, Gebühren, Marge) ist Ticket #48.
+Vorschlag = Kosten-Untergrenze (#48): Einkauf + 10 % Marge + günstigste Empfehlung + Gebühren. Ohne Paketmaße gilt die Pauschale von 6,99 €. Eine eigene Schmerzgrenze gilt, solange sie höher ist. Regel im Einzelnen: `CONTEXT.md`, „Kosten-Untergrenze“.
 
 Auf eBay zahlt der Käufer laut Versand-Richtlinie 6,99 € (`ebay_shipping_cost`). Der Vorschlag rechnet das nicht gegen und liegt dort eher zu hoch.
 

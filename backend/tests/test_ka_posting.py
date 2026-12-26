@@ -222,7 +222,7 @@ async def test_full_flow_approve_claim_post_activates_listing(db):
     assert job.result_url == KA_URL
     assert listing.status == ListingStatus.ACTIVE.value
     assert listing.url == KA_URL
-    assert listing.min_price == pytest.approx(454.93)
+    assert listing.min_price == 116.99  # 100 € + 10 % Marge + Versandpauschale
 
 
 async def test_second_request_for_same_draft_is_rejected(db):

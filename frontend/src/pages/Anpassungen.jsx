@@ -6,7 +6,12 @@ import { confirmEbayWrite } from "../lib/ebayConfirm";
 import { formatEuro } from "../lib/euro";
 
 // "Fällige Anpassungen" (Spec Inventar, PR 3): was der tägliche Listing-Check
-// vorschlägt. Ausgeführt wird von Hand auf der Plattform (ADR 0002).
+// vorschlägt. Ausgeführt wird von Hand, auf eBay auf Wunsch automatisch (ADR 0002).
+const BLOCK_TEXT = {
+  NO_PURCHASE_PRICE: "Einkaufspreis fehlt. Ohne ihn gibt es keine Untergrenze.",
+  INTEREST: "Aufrufe oder Beobachter vorhanden, der Preis bleibt.",
+  MAX_DROPS: "Höchstzahl an Senkungen erreicht.",
+};
 const PLATFORM_LABELS = { KLEINANZEIGEN: "Kleinanzeigen", EBAY: "eBay" };
 
 function ListingTitle({ entry }) {
@@ -18,7 +23,7 @@ function ListingTitle({ entry }) {
       <p className="text-xs text-text-secondary">
         {platform}
         {entry.days_online != null && ` · seit ${entry.days_online} ${entry.days_online === 1 ? "Tag" : "Tagen"} inseriert`}
-        {listing.min_price != null && ` · Schmerzgrenze ${formatEuro(listing.min_price)}`}
+        {entry.floor != null && ` · Untergrenze ${formatEuro(entry.floor)}`}
       </p>
     </div>
   );
@@ -57,6 +62,25 @@ function SuggestionCard({ entry }) {
       <SuggestionActions itemId={entry.item_id} listing={listing} />
     </li>
   );
+}
+
+function ListingCard({ entry, note }) {
+  return (
+    <li className="bg-bg-card border border-border rounded-xl p-4">
+      <div className="flex items-start justify-between gap-3">
+        <ListingTitle entry={entry} />
+        <AdLink url={entry.listing.url} />
+      </div>
+      <p className="mt-2 font-[family-name:var(--font-mono)] text-text-primary">{formatEuro(entry.listing.current_price)}</p>
+      {note && <p className="mt-1 text-sm text-text-secondary">{note}</p>}
+    </li>
+  );
+}
+
+function autoPricingText({ enabled, confirmed, required, active }) {
+  if (active) return "Automatik an: Auf eBay senkt der Check selbst.";
+  const progress = `${Math.min(confirmed, required)} von ${required} Vorschlägen bestätigt`;
+  return enabled ? `Automatik wartet: ${progress}.` : `Automatik aus, ${progress}.`;
 }
 
 function EndLeftoverButton({ entry }) {
@@ -112,23 +136,24 @@ export default function Anpassungen() {
     return <p className="text-no-go">Anpassungen nicht geladen: {error.message}</p>;
   }
 
-  const { suggestions = [], at_floor: atFloor = [], sold_leftovers: leftovers = [] } = data || {};
-  const nothing = suggestions.length === 0 && atFloor.length === 0 && leftovers.length === 0;
+  const { suggestions = [], at_floor: atFloor = [], sold_leftovers: leftovers = [], blocked = [], auto_pricing: auto } = data || {};
+  const nothing = suggestions.length === 0 && atFloor.length === 0 && leftovers.length === 0 && blocked.length === 0;
 
   return (
     <div className="space-y-8">
       <header>
         <h1 className="text-2xl font-bold text-text-primary">Fällige Anpassungen</h1>
         <p className="text-sm text-text-secondary">
-          Der tägliche Check (08:05) schlägt Preise nach Alter der Anzeige und Zustand vor, nie unter der
-          Schmerzgrenze. Preis zuerst auf der Plattform ändern, dann hier „Übernommen“.
+          Der tägliche Check (08:05) schlägt frühestens nach 21 Tagen ohne Verkauf 5 % weniger vor, höchstens einmal
+          pro Woche und nie unter der Untergrenze. Preis zuerst auf der Plattform ändern, dann hier „Übernommen“.
         </p>
+        {auto && <p className="text-sm text-text-muted">{autoPricingText(auto)}</p>}
       </header>
 
       {nothing && (
         <p className="bg-bg-card border border-border rounded-xl p-6 text-text-secondary">
-          Nichts fällig. Neue Vorschläge kommen, sobald eine Anzeige ein Prüfintervall (Standard 14 Tage) ohne
-          Preisänderung online ist.
+          Nichts fällig. Neue Vorschläge kommen, sobald eine Anzeige lange genug (Standard 21 Tage) ohne Verkauf
+          online ist.
         </p>
       )}
 
@@ -164,21 +189,23 @@ export default function Anpassungen() {
 
       {atFloor.length > 0 && (
         <Section
-          title="An der Schmerzgrenze"
+          title="An der Untergrenze"
           count={atFloor.length}
-          hint="Tiefer schlägt der Check nicht vor. Schmerzgrenze im Inventar senken, Text oder Fotos auffrischen, oder die Anzeige beenden."
+          hint="Tiefer schlägt der Check nicht vor: Einkauf, Marge, Versand und Gebühren wären nicht gedeckt, oder deine Schmerzgrenze ist erreicht."
         >
           <ul className="grid gap-3 md:grid-cols-2">
             {atFloor.map((entry) => (
-              <li key={entry.listing.id} className="bg-bg-card border border-border rounded-xl p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <ListingTitle entry={entry} />
-                  <AdLink url={entry.listing.url} />
-                </div>
-                <p className="mt-2 font-[family-name:var(--font-mono)] text-text-primary">
-                  {formatEuro(entry.listing.current_price)}
-                </p>
-              </li>
+              <ListingCard key={entry.listing.id} entry={entry} />
+            ))}
+          </ul>
+        </Section>
+      )}
+
+      {blocked.length > 0 && (
+        <Section title="Keine Senkung" count={blocked.length} hint="Lange genug online, aber eine Regel hält den Preis.">
+          <ul className="grid gap-3 md:grid-cols-2">
+            {blocked.map((entry) => (
+              <ListingCard key={entry.listing.id} entry={entry} note={BLOCK_TEXT[entry.block]} />
             ))}
           </ul>
         </Section>

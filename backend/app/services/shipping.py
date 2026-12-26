@@ -14,7 +14,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.shipping import Comparison, Parcel, compare, packed, parse_dimensions
-from app.models.inventory import InventoryItem
+from app.models.inventory import InventoryItem, InventoryStatus
+from app.models.listing import ListingStatus
 from app.models.set import LegoSet
 from app.services.shipping_tariffs import load_tariffs
 
@@ -96,3 +97,15 @@ async def shipping_cost_for(session: AsyncSession, item: InventoryItem, price: f
     if resolved is None:
         return None
     return (await compare_parcel(session, resolved.parcel, price)).cost
+
+
+async def shipping_costs_for_active(session: AsyncSession, items) -> dict[int, float | None]:
+    """Versandpreis je aktivem Listing (Listing-ID -> EUR). Ohne Einkaufspreis gibt
+    es keine Kosten-Untergrenze, diese Posten fehlen deshalb."""
+    return {
+        listing.id: await shipping_cost_for(session, item, listing.current_price)
+        for item in items
+        if item.status == InventoryStatus.HOLDING.value and item.buy_price is not None
+        for listing in item.listings
+        if listing.status == ListingStatus.ACTIVE.value
+    }

@@ -78,6 +78,11 @@ class InventoryItem(Base):
     # gruen) oder "BRICKMERGE_ONLY" (nur BrickMerge, gelb). NULL bei Werten aus
     # Zeiten davor oder aus dem Deal-Checker-Snapshot.
     market_price_basis: Mapped[str | None] = mapped_column(String(20))
+    # Erzielte eBay-Verkaufspreise: Median, Zahl der Verkaeufe, Abrufzeit. Nur sie
+    # tragen einen Startpreis (#48); Angebots- und Haendlerpreise stehen hier nie.
+    sold_median_price: Mapped[float | None] = mapped_column(Float)
+    sold_sample_size: Mapped[int | None] = mapped_column(Integer)
+    sold_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     unrealized_profit: Mapped[float | None] = mapped_column(Float)
     unrealized_roi_percent: Mapped[float | None] = mapped_column(Float)
 

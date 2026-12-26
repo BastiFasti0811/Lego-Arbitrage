@@ -4,7 +4,7 @@ import { api } from "../api/client";
 import { copyListingText, downloadPhotos, isOfficialPhoto, photosForListing, PLATFORM_LABELS, platformCreateUrl } from "../pages/listingPrep";
 import { confirmEbayWrite } from "../lib/ebayConfirm";
 import { formatEuro } from "../lib/euro";
-import { suggestedMinPrice, useItemShipping } from "../lib/shipping";
+import { useItemShipping } from "../lib/shipping";
 import EbayTracking from "./EbayTracking";
 import ShippingPanel from "./ShippingPanel";
 import SuggestionActions from "./SuggestionActions";
@@ -44,7 +44,7 @@ function ActivateForm({ itemId, platform, onDone }) {
   });
 
   const { data: shipping } = useItemShipping(itemId, price);
-  const suggestedMin = suggestedMinPrice(price, shipping?.comparison?.cost);
+  const suggestedMin = shipping?.min_price?.[platform];
 
   return (
     <form
@@ -72,7 +72,7 @@ function ActivateForm({ itemId, platform, onDone }) {
           className="w-full bg-bg-primary border border-border rounded px-2 py-1 text-sm text-text-primary" />
       </label>
       <label className="text-xs text-text-secondary block">
-        Schmerzgrenze (€) — darunter schlaegt nichts vor
+        Schmerzgrenze (€), leer = Kosten-Untergrenze
         <input type="number" step="0.01" min="0.01" value={minPrice} onChange={(e) => setMinPrice(e.target.value)}
           placeholder={suggestedMin ? `Vorschlag: ${suggestedMin}` : ""}
           className="w-full bg-bg-primary border border-border rounded px-2 py-1 text-sm text-text-primary" />
@@ -302,13 +302,14 @@ function DraftPanel({ item, listing, onDone }) {
   };
 
   const { data: shipping } = useItemShipping(item.id, price);
-  const suggestedMin = suggestedMinPrice(price, shipping?.comparison?.cost);
+  const suggestedMin = shipping?.min_price?.[listing.platform];
   const busy = activate.isPending || refreshText.isPending || discard.isPending;
 
   return (
     <div className="space-y-3">
       <div className="rounded-lg border border-lego-yellow/30 bg-lego-yellow/5 p-3 space-y-2">
         <p className="text-xs text-text-secondary">Entwurf · noch nicht eingestellt</p>
+        {listing.price_note && <p className="text-xs text-lego-yellow">Preisvorschlag: {listing.price_note}</p>}
         <p className="text-sm font-bold text-text-primary select-all">{listing.title || "— kein Titel —"}</p>
         <p className="text-xs text-text-secondary whitespace-pre-wrap select-all">{listing.body}</p>
         <div className="flex flex-wrap items-center gap-2">
@@ -490,9 +491,14 @@ function OpenListing({ itemId, listing, onDone }) {
       {error && <p className="text-xs text-no-go">{error}</p>}
       {listing.via_ebay_api && <EbayTracking itemId={itemId} listingId={listing.id} />}
       {listing.price_changes.length > 0 && (
-        <p className="text-xs text-text-secondary">
-          {listing.price_changes.map((c) => `${formatDate(c.changed_at)}: ${Math.round(c.old_price)}→${Math.round(c.new_price)}€`).join(" · ")}
-        </p>
+        <ul className="text-xs text-text-secondary">
+          {listing.price_changes.map((c) => (
+            <li key={c.id}>
+              {formatDate(c.changed_at)}: {formatEuro(c.old_price)} → {formatEuro(c.new_price)}
+              {c.reason && ` · ${c.reason}`}
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
