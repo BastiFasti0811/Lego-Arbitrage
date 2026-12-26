@@ -6,7 +6,7 @@ stehen. Am 21.10.2026 trugen so 8 von 49 Sets Marktwerte vom 20.08. bis
 04.10., alle mit aktivem Sell-Signal. Die Oberflaeche zeigte sie wie frische
 Werte.
 
-Eine Regel fuer alle Leser: der Listing-Check (Marktanker der Preistreppe),
+Eine Regel fuer alle Leser: der Startpreis (Alter der Verkaufsdaten),
 die Inventar-API (Altersmarke) und der Bewertungslauf (Sell-Signal) fragen
 dieselbe Funktion.
 """

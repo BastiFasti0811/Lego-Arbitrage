@@ -38,6 +38,9 @@ def _item(
         market_price_basis=None,
         ai_price_min=None,
         ai_price_max=None,
+        sold_median_price=None,
+        sold_sample_size=None,
+        sold_checked_at=None,
         buy_price=buy,
     )
 

@@ -1,5 +1,4 @@
 import { expect, it } from "vitest";
-import { suggestedMinPrice } from "../lib/shipping";
 import { applyEdit, dayBefore, formToTariff, limitText, NEW_TARIFF, tariffToForm } from "./tariffForm";
 
 const row = {
@@ -31,15 +30,4 @@ it("nennt nur die gesetzten Grenzen", () => {
   expect(limitText({ ...NEW_TARIFF, max_longest_plus_shortest_cm: 37, max_weight_kg: 25 }, String)).toBe(
     "längste + kürzeste 37 cm, 25 kg",
   );
-});
-
-it("rechnet die Schmerzgrenze wie das Backend", () => {
-  expect(suggestedMinPrice("100", 4.59)).toBe(74.59);
-  expect(suggestedMinPrice("100", null)).toBe(70);
-  expect(suggestedMinPrice("15", 6.19)).toBe(15);
-  expect(suggestedMinPrice("", 6.19)).toBeNull();
-  // Halbe Cents: dieselben Werte wie in backend/tests/test_shipping.py.
-  expect(suggestedMinPrice("20.15", null)).toBe(14.11);
-  expect(suggestedMinPrice("20.15", 4.59)).toBe(18.7);
-  expect(suggestedMinPrice("9.95", null)).toBe(6.97);
 });

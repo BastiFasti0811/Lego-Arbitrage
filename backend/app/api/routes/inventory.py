@@ -936,6 +936,9 @@ async def revalue_inventory_item(item_id: int, session: AsyncSession = Depends(g
     item.current_market_price = round(median, 2)
     item.market_price_updated_at = datetime.now(UTC)
     item.market_price_basis = PriceBasis.EBAY_SOLD
+    item.sold_median_price = item.current_market_price
+    item.sold_sample_size = price.sold_count
+    item.sold_checked_at = item.market_price_updated_at
     _recalculate_unrealized_metrics(item)
     await session.commit()
     await session.refresh(item)
@@ -1071,6 +1074,9 @@ async def split_inventory_item(item_id: int, data: SplitRequest, session: AsyncS
         current_market_price=item.current_market_price,
         market_price_updated_at=item.market_price_updated_at,
         market_price_basis=item.market_price_basis,
+        sold_median_price=item.sold_median_price,
+        sold_sample_size=item.sold_sample_size,
+        sold_checked_at=item.sold_checked_at,
         sell_signal_active=False,
         sell_signal_reason=None,
         sell_price=None,

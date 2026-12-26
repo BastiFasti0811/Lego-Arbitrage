@@ -221,6 +221,7 @@ async def test_prepare_generic_without_any_price_asks_for_a_price():
     )
     item.ai_price_min = None
     item.ai_price_max = None
+    item.sold_median_price = item.sold_sample_size = item.sold_checked_at = None
 
     with pytest.raises(ListingPrepareError, match="Kein Preis"):
         await prepare_listing_draft(item, "KLEINANZEIGEN")
