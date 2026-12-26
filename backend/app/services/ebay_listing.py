@@ -8,7 +8,8 @@ einfachsten ist“). Ablauf beim Einstellen eines eBay-Entwurfs:
 3. Angebot anlegen oder aktualisieren (`createOffer`/`updateOffer`),
    Festpreis aus dem Entwurf (Zustandsabschlag steckt schon in
    `draft_price`), Geschaeftsrichtlinien, Lagerort,
-4. `publishOffer` -> Listing ACTIVE mit Artikel-URL, Schmerzgrenze 70 %.
+4. `publishOffer` -> Listing ACTIVE mit Artikel-URL, Schmerzgrenze 70 %
+   plus Versandpreis.
 
 Danach: Preis aus der Preistreppe uebernehmen schiebt ihn zu eBay
 (`push_price`), Beenden zieht das Angebot zurueck und gleicht dessen
@@ -234,7 +235,13 @@ async def upload_photos(client: EbayClient, item: InventoryItem, photo_root: Pat
 
 
 async def publish_listing(
-    listing: Listing, item: InventoryItem, client: EbayClient, *, photo_root: Path, today: date | None = None
+    listing: Listing,
+    item: InventoryItem,
+    client: EbayClient,
+    *,
+    photo_root: Path,
+    today: date | None = None,
+    shipping_cost: float | None = None,
 ) -> str:
     """eBay-Entwurf einstellen. Gibt die Artikel-URL zurueck.
 
@@ -277,7 +284,7 @@ async def publish_listing(
     url = client.item_url(ebay_item_id)
     listing.ebay_listing_id = ebay_item_id
     try:
-        activate_draft(listing, item, url=url, listed_at=today)
+        activate_draft(listing, item, url=url, listed_at=today, shipping_cost=shipping_cost)
     except ListingPrepareError as exc:  # pragma: no cover - check_publishable deckt das vorher ab
         raise EbayError(exc.detail) from exc
     logger.info("ebay.published", item_id=item.id, listing_id=listing.id, ebay_item_id=ebay_item_id)

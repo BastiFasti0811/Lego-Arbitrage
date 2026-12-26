@@ -16,6 +16,18 @@ const FIELD_LABELS = {
   sell_platform: "Verkaufsplattform",
   condition: "Zustand",
   storage_location: "Lagerort",
+  length_cm: "Länge",
+  width_cm: "Breite",
+  height_cm: "Höhe",
+  weight_kg: "Gewicht",
+  name: "Klasse",
+  price_eur: "Preis",
+  max_weight_kg: "Höchstgewicht",
+  liability_eur: "Haftung",
+  valid_from: "Gültig ab",
+  valid_to: "Gültig bis",
+  source_url: "Quelle",
+  checked_on: "Stand",
 };
 
 // detail ist meistens ein String, beim 409 auf /valuation/run ein Objekt
@@ -282,6 +294,16 @@ export const api = {
   getValuationRun: (id) => request(`/inventory/valuation/runs/${id}`),
   lookupInventory: (setNumber) =>
     request(`/inventory/lookup?set_number=${encodeURIComponent(setNumber)}`),
+
+  // Versandvergleich (#52, docs/versand.md)
+  shippingTariffs: () => request("/shipping/tariffs"),
+  saveShippingTariffs: (tariffs) => request("/shipping/tariffs", { method: "PUT", body: JSON.stringify({ tariffs }) }),
+  resetShippingTariffs: () => request("/shipping/tariffs", { method: "DELETE" }),
+  shippingExamples: () => request("/shipping/examples"),
+  compareShipping: (parcel) => request(`/shipping/compare?${new URLSearchParams(parcel)}`),
+  itemShipping: (itemId, value) => request(`/shipping/items/${itemId}${value > 0 ? `?value_eur=${value}` : ""}`),
+  saveItemParcel: (itemId, parcel) =>
+    request(`/shipping/items/${itemId}/parcel`, { method: "PUT", body: JSON.stringify(parcel) }),
 
   // Settings
   listSettings: (category) => request(`/settings/${category ? `?category=${category}` : ""}`),

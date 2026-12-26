@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { active, makeItem } from "../test/fixtures";
 import ListingManager from "./ListingManager";
@@ -15,6 +16,7 @@ vi.mock("../api/client", () => ({
     ebayStatus: vi.fn(),
     publishOnEbay: vi.fn(),
     sendEbayTracking: vi.fn(),
+    itemShipping: vi.fn(),
   },
 }));
 const { api } = await import("../api/client");
@@ -26,7 +28,9 @@ function renderManager() {
   render(
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <ListingManager item={makeItem({ id: 21 })} onClose={vi.fn()} onChanged={vi.fn()} />
+        <MemoryRouter>
+          <ListingManager item={makeItem({ id: 21 })} onClose={vi.fn()} onChanged={vi.fn()} />
+        </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
   );
@@ -34,7 +38,10 @@ function renderManager() {
 
 const endButton = () => screen.findByRole("button", { name: "Beendet/geloescht" });
 
-beforeEach(() => vi.resetAllMocks());
+beforeEach(() => {
+  vi.resetAllMocks();
+  api.itemShipping.mockResolvedValue({ comparison: null, source: null, source_url: null });
+});
 afterEach(() => vi.unstubAllGlobals());
 
 describe("eBay-Angebot beenden (#71)", () => {

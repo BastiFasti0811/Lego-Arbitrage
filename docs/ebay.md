@@ -9,7 +9,7 @@ Entscheidung und Grenzen: [ADR 0002, Nachtrag 2026-11-02](adr/0002-kein-automati
 | Fotos hochladen | Media API `createImageFromFile` | beim Einstellen; unsere Fotos sind nicht öffentlich, eBay braucht EPS-Adressen |
 | Artikel anlegen | `createOrReplaceInventoryItem` (SKU `LA-S-<item>-<listing>`, Produktion `LA-P-…`) | beim Einstellen |
 | Angebot anlegen/aktualisieren | `createOffer` / `updateOffer`, Festpreis, EBAY_DE, Kategorie 19006 | beim Einstellen |
-| Veröffentlichen | `publishOffer` → Listing ACTIVE, URL, Schmerzgrenze 70 % | beim Einstellen |
+| Veröffentlichen | `publishOffer` → Listing ACTIVE, URL, Schmerzgrenze 70 % plus Versandpreis | beim Einstellen |
 | Preis ändern | `bulkUpdatePriceQuantity`, höchstens 250 je Angebot in 24 Stunden | Preis im aktiven Listing ändern oder Preisvorschlag übernehmen |
 | Beenden | `withdrawOffer`, dann `getOrders` für dieses Angebot → Listing ENDED, bei gefundenem Verkauf SOLD | Knopf „Beenden“ |
 | Sendungsnummer melden | `getOrders` bzw. `getOrder`, `getShippingFulfillments`, dann `createShippingFulfillment` | „Sendungsnummer an eBay melden“ unter „Verkäufe“ |

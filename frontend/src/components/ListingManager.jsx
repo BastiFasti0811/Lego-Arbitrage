@@ -4,7 +4,9 @@ import { api } from "../api/client";
 import { copyListingText, downloadPhotos, isOfficialPhoto, photosForListing, PLATFORM_LABELS, platformCreateUrl } from "../pages/listingPrep";
 import { confirmEbayWrite } from "../lib/ebayConfirm";
 import { formatEuro } from "../lib/euro";
+import { suggestedMinPrice, useItemShipping } from "../lib/shipping";
 import EbayTracking from "./EbayTracking";
+import ShippingPanel from "./ShippingPanel";
 import SuggestionActions from "./SuggestionActions";
 import { useToast } from "./toastContext";
 
@@ -41,7 +43,8 @@ function ActivateForm({ itemId, platform, onDone }) {
     onError: (err) => setError(err.message),
   });
 
-  const suggestedMin = price ? Math.round(Number(price) * 0.7 * 100) / 100 : null;
+  const { data: shipping } = useItemShipping(itemId, price);
+  const suggestedMin = suggestedMinPrice(price, shipping?.comparison?.cost);
 
   return (
     <form
@@ -298,7 +301,8 @@ function DraftPanel({ item, listing, onDone }) {
     savePrice.mutate(value);
   };
 
-  const suggestedMin = price ? Math.round(Number(price) * 0.7 * 100) / 100 : null;
+  const { data: shipping } = useItemShipping(item.id, price);
+  const suggestedMin = suggestedMinPrice(price, shipping?.comparison?.cost);
   const busy = activate.isPending || refreshText.isPending || discard.isPending;
 
   return (
@@ -551,6 +555,9 @@ export default function ListingManager({ item, onClose, onChanged }) {
             </div>
           );
         })}
+        {item.status !== "SOLD" && (
+          <ShippingPanel item={item} value={listings.find((x) => x.current_price != null && x.status !== "ENDED")?.current_price} />
+        )}
         {history.length > 0 && (
           <div className="border-t border-border/50 pt-3 mt-1">
             <p className="text-xs font-bold text-text-secondary mb-1">Historie</p>

@@ -190,6 +190,7 @@ async def _with_listing(args) -> str:
     from app.models.base import async_session
     from app.models.inventory import InventoryItem
     from app.models.listing import Listing
+    from app.services.shipping import shipping_cost_for
     from app.tasks.ebay_sync import report
 
     listing_id, action = args.listing_id, args.command
@@ -202,7 +203,10 @@ async def _with_listing(args) -> str:
         async with EbayClient(EbayConfig.from_settings(), confirmed=args.confirm) as client:
             try:
                 if action == "publish":
-                    result = await ebay_listing.publish_listing(listing, item, client, photo_root=PHOTO_STORAGE_ROOT)
+                    shipping_cost = await shipping_cost_for(session, item, listing.current_price)
+                    result = await ebay_listing.publish_listing(
+                        listing, item, client, photo_root=PHOTO_STORAGE_ROOT, shipping_cost=shipping_cost
+                    )
                 elif action == "tracking":
                     sent = await ebay_tracking.upload_tracking(
                         listing,

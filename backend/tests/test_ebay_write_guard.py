@@ -8,8 +8,9 @@ import json
 import socket
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import partial
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -20,6 +21,7 @@ from app.api.routes import listings as listing_routes
 from app.config import Settings, settings
 from app.models.listing import Listing, ListingPriceChange, ListingStatus
 from app.services import ebay_api, ebay_tracking
+from app.services import shipping as shipping_service
 from app.services.ebay_api import EbayClient, EbayConfig, EbayConfirmationError, EbayDryRunError
 from app.tasks import ebay_sync
 from app.tools import ebay_setup
@@ -238,6 +240,39 @@ async def test_confirmed_and_switched_on_it_goes_out(monkeypatch, db, fake, phot
     listing, item = await _listing_for(action, db, fake, photo_root)
     await action(item, listing, db, True)
     assert fake.writes()
+
+
+async def _publish_command(monkeypatch, fake, db, listing):
+    @asynccontextmanager
+    async def _session():
+        yield db
+
+    monkeypatch.setattr("app.models.base.async_session", _session)
+    monkeypatch.setattr(EbayConfig, "from_settings", lambda: CONFIG)
+    transport = httpx.MockTransport(fake.handler)
+    monkeypatch.setattr(ebay_setup, "EbayClient", partial(EbayClient, transport=transport))
+    await ebay_setup._with_listing(SimpleNamespace(command="publish", listing_id=listing.id, confirm=True))
+
+
+@pytest.mark.parametrize("via", ["route", "command"])
+async def test_confirmed_publish_adds_shipping_to_the_floor(monkeypatch, db, fake, photo_root, via):
+    """Versandpreis (#52) kommt auch ueber den bestaetigten Weg in der Schmerzgrenze an."""
+    monkeypatch.setattr(listing_routes, "PHOTO_STORAGE_ROOT", photo_root)
+    monkeypatch.setattr(shipping_service, "today", lambda: date(2026, 12, 25))
+    listing, item = _draft(db, photo_root)
+    listing.current_price = 100.0
+    item.package_length_cm, item.package_width_cm, item.package_height_cm = 20, 14, 10
+    item.package_weight_kg = 1
+    db._session.commit()
+
+    if via == "route":
+        _use(monkeypatch, fake)
+        await _publish(item, listing, db, True)
+    else:
+        await _publish_command(monkeypatch, fake, db, listing)
+
+    stored = _stored(db, listing)
+    assert (stored["status"], stored["min_price"]) == (ListingStatus.ACTIVE.value, 74.59)  # 70 € + GLS XS 4,59 €
 
 
 WRITES = {

@@ -62,8 +62,14 @@ _Avoid_: Alert, Trigger, Sell-Signal
 Bestehender Hinweis am Artikel: „Jetzt lohnt sich das Einstellen" — Marktlage **vor** dem Listing. Abzugrenzen vom Anpassungsvorschlag, der ein **laufendes** Listing betrifft.
 
 **Schmerzgrenze** (`min_price`):
-Vom Nutzer je Listing gesetzter Mindestpreis. Kein Anpassungsvorschlag unterschreitet ihn.
+Vom Nutzer je Listing gesetzter Mindestpreis. Kein Anpassungsvorschlag unterschreitet ihn. Vorbelegt mit 70 % vom Startpreis plus Versandpreis, höchstens dem Startpreis; ohne Paketmaße nur 70 %.
 _Avoid_: Limit, Floor, Mindestgebot
+
+**Versandvergleich** (`app.services.shipping`, docs/versand.md):
+Die passenden Paketklassen von DHL, Hermes, DPD und GLS zu Paketmaßen und Gewicht, günstigste zuerst. Empfohlen werden DHL und die zwei günstigsten anderen, mit Haustürzustellung, Verfolgung und Haftung für den Artikelwert. Die günstigste Empfehlung ist der Versandpreis in der Schmerzgrenze.
+
+**Preistabelle** (`app_settings.shipping_tariffs`):
+Tarifzeilen mit Gültigkeit, Quelle und Stand (Tag des Ablesens). In der App unter „Versand“ änderbar; ohne Bearbeitung gilt die Vorgabe im Code.
 
 **Tages-Check** (`app.tasks.listing_check`, täglich 08:05):
 Täglicher Celery-Lauf, der fällige Listings prüft und Anpassungsvorschläge erzeugt. Es gibt kein häufigeres Scanning für Listings. Fällig ist ein ACTIVE-Listing, dessen `next_check_at` erreicht ist und das keinen offenen Vorschlag hat. Telegram bekommt eine Sammelnachricht nur, wenn etwas offen ist; die App zeigt dasselbe unter „Anpassungen“ (`GET /api/listings/due`).

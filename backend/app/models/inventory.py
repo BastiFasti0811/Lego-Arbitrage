@@ -64,6 +64,12 @@ class InventoryItem(Base):
     # Freitext, z. B. "Dachboden Kiste 3" -- damit ein Posten beim Verkauf
     # wiederzufinden ist, ohne die ganze Sammlung durchzusuchen.
     storage_location: Mapped[str | None] = mapped_column(String(200))
+    # Fertiges Paket je Stueck, von Hand gemessen; alle vier gesetzt oder keines.
+    # Leer heisst: Masse aus dem Katalog (app.services.shipping).
+    package_length_cm: Mapped[float | None] = mapped_column(Float)
+    package_width_cm: Mapped[float | None] = mapped_column(Float)
+    package_height_cm: Mapped[float | None] = mapped_column(Float)
+    package_weight_kg: Mapped[float | None] = mapped_column(Float)
 
     # Current valuation (auto-updated by Celery)
     current_market_price: Mapped[float | None] = mapped_column(Float)
