@@ -411,7 +411,7 @@ async def test_publish_runs_inventory_offer_publish_and_activates_listing(db, fa
     assert listing.ebay_sku == sku
     assert listing.ebay_offer_id == "O1"
     assert listing.ebay_listing_id == "110551234567"
-    assert listing.min_price is None  # 500 € Einkauf plus Kosten liegen über dem Preis
+    assert listing.min_price == 556.99  # 500 € + 10 % + Versandpauschale, privat ohne eBay-Gebühr
     assert listing.listed_at == date(2026, 11, 2)
 
     # Reihenfolge: Fotos, Artikel, Angebot, Veroeffentlichen

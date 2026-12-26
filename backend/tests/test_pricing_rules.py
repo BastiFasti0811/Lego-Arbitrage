@@ -34,6 +34,7 @@ from app.services.listing_rules import (
     round_price,
 )
 from app.services.pricing_rules import DEFAULT_RULES, AutoPricing, PricingRules, load_rules, parse_rule
+from app.services.sales_mode import SalesMode
 from app.tasks import listing_check as listing_check_task
 from app.tasks.update_inventory import _record_sold_sample
 from tests.test_ebay_listing import CONFIG, FakeEbay, _fresh_token_cache, _published, db, photo_root
@@ -121,9 +122,10 @@ def _bought(price=100.0, shipping=0.0):
 def test_floor_covers_purchase_margin_shipping_and_fees():
     item = _bought(100.0, 5.0)
     assert cost_floor(item, "KLEINANZEIGEN", 6.19) == 121.69  # 105 x 1,1 + 6,19
-    floor = cost_floor(item, "EBAY", 6.19)
-    assert floor == 143.66  # (121,69 + 0,70) / (1 - 0,148)
-    left = floor - floor * 0.148 - 0.70 - 6.19 - 105
+    assert cost_floor(item, "EBAY", 6.19) == 121.69  # privat ohne Gebuehr
+    floor = cost_floor(item, "EBAY", 6.19, PricingRules(sales_mode=SalesMode.COMMERCIAL))
+    assert floor == 138.8  # (121,69 + 0,45) / (1 - 0,12)
+    left = floor - floor * 0.12 - 0.45 - 6.19 - 105
     assert left == pytest.approx(10.5, abs=0.01)  # genau die Marge bleibt
 
 

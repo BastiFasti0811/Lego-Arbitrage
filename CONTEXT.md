@@ -66,7 +66,10 @@ Mindestpreis je Listing. Kein Anpassungsvorschlag unterschreitet ihn. Vorbelegt 
 _Avoid_: Limit, Floor, Mindestgebot
 
 **Kosten-Untergrenze** (`listing_rules.cost_floor`):
-Einkauf samt Einkaufsversand + Mindestmarge (10 %) + Versand + Gebühren, je Stück und bei jedem Check frisch gerechnet. Ohne Paketmaße gilt die Versandpauschale 6,99 €. Gebühren fallen nur auf eBay an. Es gilt immer die höhere aus Schmerzgrenze und Kosten-Untergrenze. Ohne Einkaufspreis gibt es sie nicht und damit auch keine Senkung.
+Einkauf samt Einkaufsversand + Mindestmarge (10 %) + Versand + Gebühren, je Stück und bei jedem Check frisch gerechnet. Ohne Paketmaße gilt die Versandpauschale 6,99 €. Welche Gebühren zählen, bestimmt der Verkaufsmodus. Es gilt immer die höhere aus Schmerzgrenze und Kosten-Untergrenze. Ohne Einkaufspreis gibt es sie nicht und damit auch keine Senkung.
+
+**Verkaufsmodus** (`app_settings.sales_mode`, docs/verkaufsmodus.md):
+`private` (Vorgabe) oder `commercial`. Bestimmt die Gebühren in der Kosten-Untergrenze und den Textbaustein samt Kennzeichnung am Ende jedes Anzeigentexts. Umschalten stellt alle Entwürfe um; laufende Anzeigen bleiben unverändert. Gewerblich stehen Widerrufsbelehrung und Impressum nur als Platzhalter im Text, und solange einer drinsteht, stellt die App nichts ein. Welcher Modus richtig ist, entscheidet Sebastian mit dem Steuerberater.
 
 **Startpreis** (`listing_prepare.start_price`):
 Median aus mindestens 5 eBay-Verkäufen (höchstens 7 Tage alt, nach Zustand) minus 5 %. Angebots- und Händlerpreise zählen nicht als Verkäufe. Reicht die Stichprobe nicht, steht ein Schätzwert mit dem Vermerk „Zu wenig Daten“ am Entwurf (`price_note`). Der Vermerk verschwindet, sobald der Preis von Hand gesetzt oder die Anzeige eingestellt ist.

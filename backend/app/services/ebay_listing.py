@@ -50,6 +50,7 @@ from app.services.ebay_api import EbayClient, EbayError, EbayInputError
 from app.services.listing_prepare import ListingPrepareError, activate_draft, check_item_can_be_listed
 from app.services.official_image import sync_image_note
 from app.services.pricing_rules import DEFAULT_RULES, PricingRules
+from app.services.sales_mode import SalesMode, text_problem
 
 logger = structlog.get_logger()
 
@@ -112,7 +113,9 @@ def description_html(body: str) -> str:
     return "".join(f"<p>{html.escape(p).replace(chr(10), '<br>')}</p>" for p in paragraphs)
 
 
-def check_publishable(listing: Listing, item: InventoryItem) -> None:
+def check_publishable(
+    listing: Listing, item: InventoryItem, sales_mode: SalesMode = SalesMode.PRIVATE
+) -> None:
     if listing.platform != ListingPlatform.EBAY.value:
         raise EbayInputError("Nur eBay-Entwürfe lassen sich über die eBay-API einstellen")
     if listing.status != ListingStatus.DRAFT.value:
@@ -125,6 +128,9 @@ def check_publishable(listing: Listing, item: InventoryItem) -> None:
         raise EbayInputError("Über die eBay-API werden vorerst nur Lego-Sets mit Setnummer eingestellt")
     if not (listing.title or "").strip() or not (listing.body or "").strip():
         raise EbayInputError("Der Entwurf braucht Titel und Text")
+    problem = text_problem(listing.body, sales_mode)
+    if problem:
+        raise EbayInputError(problem)
     if not listing.current_price or listing.current_price <= 0:
         raise EbayInputError("Der Entwurf braucht einen Preis")
     if not own_photos(item):
@@ -183,9 +189,16 @@ def build_offer(item: InventoryItem, listing: Listing, sku: str, policies: Polic
 # ── Richtlinien ─────────────────────────────────────────────────────
 
 
-async def resolve_policies(client: EbayClient) -> PolicyIds:
+def commercial_return_policy_name() -> str:
+    return f"{settings.ebay_policy_name} gewerblich"
+
+
+async def resolve_policies(client: EbayClient, sales_mode: SalesMode = SalesMode.PRIVATE) -> PolicyIds:
     """IDs aus der .env, sonst die Richtlinie namens `ebay_policy_name`, sonst
-    die einzige vorhandene. Mehrdeutig oder keine: klare Fehlermeldung."""
+    die einzige vorhandene. Mehrdeutig oder keine: klare Fehlermeldung.
+
+    Gewerblich zaehlt fuer die Ruecknahme nur die Richtlinie mit eigenem Namen: Die
+    private schliesst Ruecknahme aus, und ihre ID kann noch in der .env stehen."""
     configured = {
         "fulfillment": settings.ebay_fulfillment_policy_id,
         "payment": settings.ebay_payment_policy_id,
@@ -193,6 +206,16 @@ async def resolve_policies(client: EbayClient) -> PolicyIds:
     }
     resolved: dict[str, str] = {}
     for kind, value in configured.items():
+        if kind == "return" and sales_mode is SalesMode.COMMERCIAL:
+            name = commercial_return_policy_name()
+            found = [p for p in await client.list_policies(kind) if p.get("name") == name]
+            if not found:
+                raise EbayError(
+                    f"Verkaufsmodus gewerblich: In eBay fehlt eine Rücknahme-Richtlinie namens „{name}“. "
+                    "Die Bedingungen legst du dort selbst fest"
+                )
+            resolved[kind] = str(found[0]["returnPolicyId"])
+            continue
         if value:
             resolved[kind] = value
             continue
@@ -208,13 +231,15 @@ async def resolve_policies(client: EbayClient) -> PolicyIds:
     return PolicyIds(fulfillment=resolved["fulfillment"], payment=resolved["payment"], returns=resolved["return"])
 
 
-def _planned_policies() -> PolicyIds:
+def _planned_policies(sales_mode: SalesMode) -> PolicyIds:
     """Fuer den Testmodus: ohne Nachfrage bei eBay, Platzhalter statt gesuchter IDs."""
     found_by_name = f"<Richtlinie „{settings.ebay_policy_name}“>"
     return PolicyIds(
         fulfillment=settings.ebay_fulfillment_policy_id or found_by_name,
         payment=settings.ebay_payment_policy_id or found_by_name,
-        returns=settings.ebay_return_policy_id or found_by_name,
+        returns=f"<Richtlinie „{commercial_return_policy_name()}“>"
+        if sales_mode is SalesMode.COMMERCIAL
+        else settings.ebay_return_policy_id or found_by_name,
     )
 
 
@@ -250,9 +275,10 @@ async def publish_listing(
     Setzt SKU und Angebots-ID, sobald sie feststehen: scheitert ein spaeterer
     Schritt, speichert die Route sie trotzdem, und der naechste Versuch nimmt
     dasselbe Angebot statt ein zweites anzulegen."""
-    check_publishable(listing, item)
+    mode = rules.sales_mode
+    check_publishable(listing, item, mode)
     client.require_confirmation("Einstellen")
-    policies = _planned_policies() if client.config.dry_run else await resolve_policies(client)
+    policies = _planned_policies(mode) if client.config.dry_run else await resolve_policies(client, mode)
     image_urls = await upload_photos(client, item, photo_root)
     before = listing.body, listing.ebay_sku
     # Der Zustand kann sich seit dem Entwurf geaendert haben, und mit ihm die Bildauswahl.

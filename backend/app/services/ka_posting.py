@@ -52,7 +52,8 @@ from app.runtime_settings import as_bool
 from app.services.listing_prepare import ListingPrepareError, activate_draft, check_item_can_be_listed
 from app.services.listing_rules import KA_BODY_MAX
 from app.services.official_image import with_image_note
-from app.services.pricing_rules import DEFAULT_RULES, PricingRules
+from app.services.pricing_rules import DEFAULT_RULES, PricingRules, load_rules
+from app.services.sales_mode import SalesMode, text_problem
 
 logger = structlog.get_logger()
 
@@ -130,7 +131,9 @@ def ka_price_type(price_type: str) -> str:
     return "VB" if price_type == PriceType.VB.value else "Festpreis"
 
 
-def check_listing_postable(listing: Listing, item: InventoryItem) -> None:
+def check_listing_postable(
+    listing: Listing, item: InventoryItem, sales_mode: SalesMode = SalesMode.PRIVATE
+) -> None:
     """Was ein Entwurf haben muss, bevor ein Agent ihn einstellen darf."""
     if listing.platform != ListingPlatform.KLEINANZEIGEN.value:
         raise PostingError("Automatisch eingestellt wird nur auf Kleinanzeigen")
@@ -142,6 +145,9 @@ def check_listing_postable(listing: Listing, item: InventoryItem) -> None:
         raise PostingError(exc.detail) from exc
     if not (listing.title or "").strip() or not (listing.body or "").strip():
         raise PostingError("Der Entwurf hat noch keinen Titel oder Text")
+    problem = text_problem(listing.body, sales_mode)
+    if problem:
+        raise PostingError(problem)
     if not listing.current_price or listing.current_price <= 0:
         raise PostingError("Der Entwurf hat keinen Preis")
     if len(listing.body) > KA_BODY_MAX:
@@ -346,7 +352,7 @@ async def request_posting(
 ) -> ListingPostingJob:
     """Auftrag anlegen. Ohne Freigabe startet nur ein Testlauf oder, nach den
     ersten drei Inseraten, ein Auftrag bei eingeschaltetem Autopost."""
-    check_listing_postable(listing, item)
+    check_listing_postable(listing, item, (await load_rules(session)).sales_mode)
     existing = await open_job_for(session, listing.id)
     if existing is not None and is_stale(existing, now):
         # Haengengebliebener Lauf: nicht bis zum naechsten `next` blockieren.
@@ -424,12 +430,13 @@ async def claim_next(session: AsyncSession, now: datetime) -> ClaimResult:
     starts = await real_starts_today(session, now)
     autopost = await autopost_enabled(session)
     posted = await posted_count(session)
+    sales_mode = (await load_rules(session)).sales_mode
     for job in result.scalars():
         listing = job.listing
         try:
             if listing is None:
                 raise PostingError("der Entwurf ist gelöscht")
-            check_listing_postable(listing, listing.item)
+            check_listing_postable(listing, listing.item, sales_mode)
         except PostingError as exc:
             cancel(job, now, reason=f"Abgebrochen vor dem Start: {exc.detail}")
             cancelled.append(job.id)

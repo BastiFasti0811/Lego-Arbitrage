@@ -109,6 +109,8 @@ class Settings(BaseSettings):
     price_divergence_warning: float = 0.20  # 20%
 
     # ── eBay Fee Structure (Germany, 2026) ───────────────
+    # Nur fuer Deal-Bewertung und realisierten Gewinn. Die Kosten-Untergrenze
+    # nimmt die Gebuehren des Verkaufsmodus (app/services/sales_mode.py).
     ebay_provision_rate: float = 0.129  # 12.9%
     ebay_provision_fixed: float = 0.35  # €
     ebay_payment_rate: float = 0.019  # 1.9%

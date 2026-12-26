@@ -23,6 +23,7 @@ from app.models.listing import Listing, ListingPriceChange, ListingStatus
 from app.services import ebay_api, ebay_tracking
 from app.services import shipping as shipping_service
 from app.services.ebay_api import EbayClient, EbayConfig, EbayConfirmationError, EbayDryRunError
+from app.services.sales_mode import SalesMode
 from app.tasks import ebay_sync
 from app.tools import ebay_setup
 from tests.test_ebay_listing import CONFIG, FakeEbay, _draft, _fresh_token_cache, _published, db, photo_root
@@ -274,8 +275,8 @@ async def test_confirmed_publish_adds_shipping_to_the_floor(monkeypatch, db, fak
         await _publish_command(monkeypatch, fake, db, listing)
 
     stored = _stored(db, listing)
-    # (55 € + GLS XS 4,59 € + 0,70 €) / 0,852
-    assert (stored["status"], stored["min_price"]) == (ListingStatus.ACTIVE.value, 70.77)
+    # 55 € + GLS XS 4,59 €, privat ohne eBay-Gebühr
+    assert (stored["status"], stored["min_price"]) == (ListingStatus.ACTIVE.value, 59.59)
 
 
 WRITES = {
@@ -459,7 +460,17 @@ async def test_status_tells_the_app_about_the_switch(monkeypatch, dry_run):
     assert (await listing_routes.ebay_status()).dry_run is dry_run
 
 
-def test_setup_command_shows_the_data_in_dry_run(monkeypatch, capsys, network):
+@pytest.fixture
+def private_mode(monkeypatch):
+    """`setup` liest den Verkaufsmodus aus der Datenbank; hier ohne Datenbank."""
+
+    async def _mode():
+        return SalesMode.PRIVATE
+
+    monkeypatch.setattr(ebay_setup, "_sales_mode", _mode)
+
+
+def test_setup_command_shows_the_data_in_dry_run(monkeypatch, capsys, network, private_mode):
     monkeypatch.setattr(settings, "ebay_dry_run", True)
     monkeypatch.setattr(settings, "ebay_location_postal_code", "10115")
     monkeypatch.setattr(settings, "ebay_location_city", "Berlin")
@@ -470,7 +481,7 @@ def test_setup_command_shows_the_data_in_dry_run(monkeypatch, capsys, network):
     assert network == []
 
 
-def test_setup_command_needs_confirm_once_dry_run_is_off(monkeypatch, capsys, network):
+def test_setup_command_needs_confirm_once_dry_run_is_off(monkeypatch, capsys, network, private_mode):
     monkeypatch.setattr(settings, "ebay_dry_run", False)
     assert ebay_setup.main(["setup"]) == 1
     assert "braucht deine Bestätigung" in capsys.readouterr().err

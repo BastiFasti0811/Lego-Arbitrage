@@ -61,7 +61,6 @@ from app.services.listing_rules import (
     snooze_suggestion,
     validate_activation,
 )
-from app.services.official_image import sync_image_note
 from app.services.pricing_rules import DEFAULT_RULES, AutoPricing, PricingRules, load_auto_pricing, load_rules
 from app.services.shipping import shipping_cost_for, shipping_costs_for_active
 from app.tasks import ebay_sync
@@ -339,7 +338,8 @@ async def refresh_listing_text(item_id: int, listing_id: int, session: AsyncSess
         raise HTTPException(status_code=400, detail="Verkaufte Artikel lassen sich nicht neu einstellen")
 
     # Ein vorbereiteter Entwurf traegt seinen Preisvorschlag schon selbst.
-    price = draft_price(item, listing, None, await load_rules(session))
+    rules = await load_rules(session)
+    price = draft_price(item, listing, None, rules)
     if listing.status == ListingStatus.DRAFT.value and listing.current_price is not None:
         price = listing.current_price
     if price is None:
@@ -347,12 +347,17 @@ async def refresh_listing_text(item_id: int, listing_id: int, session: AsyncSess
     await _reject_if_posting_job_open(listing, session)
 
     try:
-        text = await write_text(item, platform=listing.platform, price=price, price_type=listing.price_type)
+        text = await write_text(
+            item,
+            platform=listing.platform,
+            price=price,
+            price_type=listing.price_type,
+            sales_mode=rules.sales_mode,
+        )
     except AIProviderError as exc:
         raise HTTPException(status_code=503, detail=exc.detail) from exc
 
-    apply_text(listing, text)
-    sync_image_note(listing, item)
+    apply_text(listing, item, text, rules.sales_mode)
     await session.commit()
     await session.refresh(listing)
     logger.info("listing.text_refreshed", item_id=item_id, listing_id=listing_id, platform=listing.platform)

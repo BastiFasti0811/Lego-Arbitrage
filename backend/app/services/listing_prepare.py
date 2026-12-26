@@ -18,6 +18,9 @@ from enum import StrEnum
 from urllib.parse import urlparse
 
 import structlog
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.ai import AIProviderError, ListingText, get_provider
 from app.domain.condition import condition_ad_label, condition_ad_title_suffix, condition_value_factor
@@ -35,6 +38,7 @@ from app.services.listing_rules import (
 )
 from app.services.official_image import sync_image_note
 from app.services.pricing_rules import DEFAULT_RULES, PricingRules
+from app.services.sales_mode import SalesMode, text_problem, with_sales_note
 
 logger = structlog.get_logger()
 
@@ -216,7 +220,9 @@ def check_item_can_be_listed(item: InventoryItem) -> None:
         raise ListingPrepareError("Entwurf zuerst bestaetigen")
 
 
-async def write_text(item: InventoryItem, *, platform: str, price: float, price_type: str) -> ListingText:
+async def write_text(
+    item: InventoryItem, *, platform: str, price: float, price_type: str, sales_mode: SalesMode = SalesMode.PRIVATE
+) -> ListingText:
     """Nur die KI. Fehler gehen als AIProviderError an den Aufrufer."""
     provider = get_provider()
     return await provider.write_listing(
@@ -227,13 +233,36 @@ async def write_text(item: InventoryItem, *, platform: str, price: float, price_
         price=price,
         price_type=price_type,
         quantity=item.quantity,
+        sales_mode=sales_mode,
     )
 
 
-def apply_text(listing: Listing, text: ListingText) -> None:
+def apply_text(
+    listing: Listing, item: InventoryItem, text: ListingText, sales_mode: SalesMode = SalesMode.PRIVATE
+) -> None:
+    """Neuen Text samt Baustein zum Verkaufsmodus und Bildhinweis eintragen."""
     listing.title = text.title[:TITLE_MAX_LENGTH]
-    listing.body = text.body
+    listing.body = with_sales_note(text.body, sales_mode)
     listing.platform_category = text.platform_category or None
+    sync_image_note(listing, item)
+
+
+async def switch_drafts(session: AsyncSession, mode: SalesMode) -> int:
+    """Texte aller Entwuerfe auf den neuen Verkaufsmodus umstellen. Committet nicht.
+
+    Laufende Anzeigen bleiben, wie sie auf der Plattform stehen."""
+    rows = await session.execute(
+        select(Listing)
+        .where(Listing.status == ListingStatus.DRAFT.value, Listing.body.is_not(None))
+        .options(selectinload(Listing.item).selectinload(InventoryItem.photos))
+    )
+    changed = 0
+    for listing in rows.scalars():
+        before = listing.body
+        listing.body = with_sales_note(before, mode)
+        sync_image_note(listing, listing.item)
+        changed += listing.body != before
+    return changed
 
 
 async def prepare_listing_draft(
@@ -287,23 +316,35 @@ async def prepare_listing_draft(
     # Der Preis steht im Text. Kommt ein anderer Preis, waere der alte Text falsch.
     price_unchanged = existing_price is None or existing_price == resolved_price
     if listing.title and listing.body and price_unchanged:
+        problem = text_problem(listing.body, rules.sales_mode)
+        if problem:  # z. B. importiert, waehrend schon der andere Modus galt
+            listing.body = with_sales_note(listing.body, rules.sales_mode)
+            problem = text_problem(listing.body, rules.sales_mode)
         sync_image_note(listing, item)
         return PreparedDraft(
-            listing=listing, created=created, text_source=TextSource.EXISTING, warning=price_warning
+            listing=listing,
+            created=created,
+            text_source=TextSource.EXISTING,
+            warning=" · ".join(filter(None, (price_warning, problem))) or None,
         )
 
     warning = None
     try:
-        text = await write_text(item, platform=platform, price=resolved_price, price_type=listing.price_type)
+        text = await write_text(
+            item,
+            platform=platform,
+            price=resolved_price,
+            price_type=listing.price_type,
+            sales_mode=rules.sales_mode,
+        )
         source = TextSource.AI
     except AIProviderError as exc:
         logger.warning("listing.prepare_ai_fallback", item_id=item.id, platform=platform, error=exc.detail)
         text = template_listing_text(item, price=resolved_price, price_type=listing.price_type)
         source = TextSource.TEMPLATE
         warning = f"KI-Text nicht verfügbar ({exc.detail}) — Vorlagentext verwendet"
-    apply_text(listing, text)
-    sync_image_note(listing, item)
-    warning = " · ".join(w for w in (price_warning, warning) if w) or None
+    apply_text(listing, item, text, rules.sales_mode)
+    warning = " · ".join(filter(None, (price_warning, warning, text_problem(listing.body, rules.sales_mode)))) or None
     return PreparedDraft(listing=listing, created=created, text_source=source, warning=warning)
 
 

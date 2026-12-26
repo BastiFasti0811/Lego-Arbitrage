@@ -44,6 +44,7 @@ from app.services.ebay_api import (
     consent_url,
     extract_auth_code,
 )
+from app.services.sales_mode import SalesMode
 
 CATEGORY_TYPES = [{"name": "ALL_EXCLUDING_MOTORS_VEHICLES"}]
 
@@ -140,18 +141,25 @@ def location_body() -> dict:
 POLICY_BODIES = {"fulfillment": fulfillment_policy_body, "payment": payment_policy_body, "return": return_policy_body}
 
 
-async def ensure_setup(client: EbayClient, out=print) -> None:
+async def ensure_setup(client: EbayClient, out=print, sales_mode: SalesMode = SalesMode.PRIVATE) -> None:
     """Idempotent: Geschaeftsrichtlinien einschalten, Richtlinien und Lagerort
-    anlegen, wenn es sie (unter dem Namen) noch nicht gibt."""
+    anlegen, wenn es sie (unter dem Namen) noch nicht gibt.
+
+    Gewerblich ohne Ruecknahme-Richtlinie: Deren Bedingungen legt Sebastian in eBay fest."""
+    bodies = dict(POLICY_BODIES)
+    if sales_mode is SalesMode.COMMERCIAL:
+        del bodies["return"]
+        name = ebay_listing.commercial_return_policy_name()
+        out(f"Verkaufsmodus gewerblich: Rücknahme-Richtlinie „{name}“ bitte selbst in eBay anlegen.")
     if client.config.dry_run:
-        policies = {kind: body() for kind, body in POLICY_BODIES.items()}
+        policies = {kind: body() for kind, body in bodies.items()}
         client.guard_write("Einrichtung", {"policies": policies, "location": location_body()})
     client.require_confirmation("Einrichtung")
     programs = await client.opted_in_programs()
     if "SELLING_POLICY_MANAGEMENT" not in programs:
         await client.opt_in_business_policies()
         out("Geschäftsrichtlinien eingeschaltet (eBay braucht bis zu 24 h, bis sie greifen).")
-    for kind, body in POLICY_BODIES.items():
+    for kind, body in bodies.items():
         existing = [p for p in await client.list_policies(kind) if p.get("name") == settings.ebay_policy_name]
         if existing:
             out(f"{kind}-Richtlinie vorhanden: {existing[0].get(f'{kind}PolicyId')}")
@@ -165,14 +173,14 @@ async def ensure_setup(client: EbayClient, out=print) -> None:
         out(f"Lagerort {settings.ebay_location_key} vorhanden.")
 
 
-async def status(client: EbayClient, out=print) -> bool:
+async def status(client: EbayClient, out=print, sales_mode: SalesMode = SalesMode.PRIVATE) -> bool:
     out(f"Umgebung: {client.config.environment}, Marktplatz: {client.config.marketplace_id}")
     out(f"Schreibzugriffe: {'aus (EBAY_DRY_RUN=true)' if client.config.dry_run else 'an, je Aktion mit Bestätigung'}")
     await client.access_token()
     out("Zugang: ok (Access-Token aus Refresh-Token geholt)")
     ok = True
     try:
-        policies = await ebay_listing.resolve_policies(client)
+        policies = await ebay_listing.resolve_policies(client, sales_mode)
         out(f"Richtlinien: Versand {policies.fulfillment}, Zahlung {policies.payment}, Rücknahme {policies.returns}")
     except EbayError as exc:
         ok = False
@@ -183,6 +191,14 @@ async def status(client: EbayClient, out=print) -> bool:
     else:
         out(f"Lagerort {settings.ebay_location_key}: ok")
     return ok
+
+
+async def _sales_mode() -> SalesMode:
+    from app.models.base import async_session
+    from app.services.pricing_rules import load_rules
+
+    async with async_session() as session:
+        return (await load_rules(session)).sales_mode
 
 
 async def _with_listing(args) -> str:
@@ -258,11 +274,12 @@ async def _run(args) -> int:
         print("Danach die Container neu starten, damit sie ihn lesen.")
         return 0
     if args.command in ("status", "setup"):
+        mode = await _sales_mode()
         async with EbayClient(EbayConfig.from_settings(), confirmed=getattr(args, "confirm", False)) as client:
             if args.command == "setup":
-                await ensure_setup(client)
+                await ensure_setup(client, sales_mode=mode)
                 return 0
-            return 0 if await status(client) else 1
+            return 0 if await status(client, sales_mode=mode) else 1
     if args.command in ("publish", "end", "tracking"):
         print(await _with_listing(args))
         return 0

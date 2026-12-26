@@ -1,0 +1,302 @@
+"""Verkaufsmodus privat/gewerblich (#51): Umschalten aendert Gebuehren und Texte."""
+
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi import HTTPException
+
+from app.ai import AIProviderError, ListingText
+from app.ai.claude_provider import _listing_system
+from app.api.routes.listings import ListingPrepareRequest, due_adjustments, prepare_listing
+from app.api.routes.settings import SettingUpdate, sales_modes, update_settings
+from app.config import settings
+from app.models.inventory import InventoryPhoto
+from app.models.settings import AppSetting
+from app.services import ebay_listing, ka_posting, listing_prepare
+from app.services.ebay_api import EbayClient, EbayError, EbayInputError
+from app.services.listing_rules import KA_BODY_MAX, cost_floor
+from app.services.official_image import with_image_note
+from app.services.pricing_rules import PricingRules, load_rules
+from app.services.sales_mode import (
+    COMMERCIAL_NOTE,
+    FEES,
+    PRIVATE_NOTE,
+    SalesMode,
+    text_problem,
+    with_sales_note,
+)
+from app.tools.ebay_setup import ensure_setup
+from tests.test_ebay_listing import CONFIG, FakeEbay, _draft, _fresh_token_cache, _published, client, db, photo_root
+
+__all__ = ["_fresh_token_cache", "client", "db", "photo_root"]  # Fixtures
+
+PRIVATE, COMMERCIAL = SalesMode.PRIVATE, SalesMode.COMMERCIAL
+VETTED = "Gewerblicher Anbieter\nWIDERRUF-GEPRUEFT\nIMPRESSUM-GEPRUEFT"
+
+
+@pytest.fixture
+def fake():
+    return FakeEbay()
+
+
+async def _switch(db, mode):
+    await update_settings([SettingUpdate(key="sales_mode", value=mode)], session=db)
+
+
+# ── Gebuehren ────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("mode", "platform", "expected"),
+    [
+        (PRIVATE, "EBAY", 116.0),  # 100 € + 10 % + 6 € Versand
+        (PRIVATE, "KLEINANZEIGEN", 116.0),
+        (COMMERCIAL, "EBAY", 132.33),  # (116 + 0,45) / 0,88
+        (COMMERCIAL, "KLEINANZEIGEN", 120.49),  # 116 + 4,49
+    ],
+)
+def test_fees_of_the_mode_reach_the_cost_floor(mode, platform, expected):
+    item = SimpleNamespace(buy_price=100.0, buy_shipping=0.0)
+    assert cost_floor(item, platform, 6.0, PricingRules(sales_mode=mode)) == expected
+
+
+@pytest.mark.parametrize("costs", [5.0, 116.0, 870.0, 871.0, 2000.0])
+def test_ebay_business_fee_leaves_exactly_the_costs_on_both_tiers(costs):
+    price = FEES[COMMERCIAL, "EBAY"].price_covering(costs)
+    fee = 0.12 * min(price, 990) + 0.03 * max(0, price - 990) + 0.45
+    assert price - fee == pytest.approx(costs)
+
+
+def test_every_fee_names_source_and_date():
+    assert set(FEES) == {(mode, platform) for mode in SalesMode for platform in ("EBAY", "KLEINANZEIGEN")}
+    for fee in FEES.values():
+        assert fee.source.startswith("https://") and fee.read_on >= date(2026, 12, 26)
+
+
+def test_unknown_platform_does_not_crash():
+    assert cost_floor(SimpleNamespace(buy_price=10.0, buy_shipping=0), "HOOD", 1.0) == 12.0
+
+
+# ── Textbaustein ─────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("sentence", "rest"),
+    [  # Wortlaut der Entwuerfe auf Prod, 26.12.2026
+        ("Privatverkauf, keine Garantie/Rücknahme.", ""),
+        ("Privatverkauf, keine Garantie und keine Rücknahme.", " Nur Abholung."),
+        ("Privatverkauf, daher keine Garantie und keine Rücknahme.", " Abholung oder versicherter Versand möglich."),
+        ("Keine Rücknahme, da Privatverkauf.", ""),
+    ],
+)
+def test_existing_private_sentences_stay_private_and_leave_for_commercial(sentence, rest):
+    body = f"LEGO 75192, vollständig.\n\n{sentence}{rest}"
+    assert with_sales_note(body, PRIVATE) == body
+    commercial = with_sales_note(body, COMMERCIAL)
+    assert "Privatverkauf" not in commercial and "Garantie" not in commercial
+    assert commercial.startswith("LEGO 75192, vollständig.") and rest.strip() in commercial
+    assert commercial.endswith(COMMERCIAL_NOTE)
+    assert "\n " not in commercial and "\n\n\n" not in commercial
+
+
+@pytest.mark.parametrize("mode", SalesMode)
+def test_note_is_added_once_and_the_round_trip_is_stable(mode):
+    once = with_sales_note("Text.", mode)
+    assert with_sales_note(once, mode) == once
+    other = PRIVATE if mode is COMMERCIAL else COMMERCIAL
+    assert with_sales_note(with_sales_note(once, other), mode) == once
+    assert with_sales_note(None, mode) is None and with_sales_note(" ", mode) == " "
+
+
+def test_commercial_note_contains_no_legal_text_only_label_and_placeholders():
+    label, *rest = COMMERCIAL_NOTE.split("\n")
+    assert label == "Gewerblicher Anbieter"
+    assert len(rest) == 2 and all(line.startswith("[PLATZHALTER ") and line.endswith("]") for line in rest)
+    assert PRIVATE_NOTE == "Privatverkauf, keine Garantie/Rücknahme."
+
+
+def test_a_hint_inside_another_sentence_is_not_cut_out_but_blocked():
+    body = "LEGO 75192 neu im Privatverkauf ohne Garantie"
+    commercial = with_sales_note(body, COMMERCIAL)
+    assert commercial.startswith(body)
+    assert "Privatverkauf" in text_problem(commercial.replace(COMMERCIAL_NOTE, VETTED), COMMERCIAL)
+
+
+def test_vetted_legal_text_is_never_deleted():
+    body = f"LEGO 75192.\n\n{VETTED}"
+    assert text_problem(body, COMMERCIAL) is None
+    assert with_sales_note(body, COMMERCIAL) == body
+    assert with_sales_note(body, PRIVATE) == body  # bleibt stehen …
+    assert "gewerblich gekennzeichnet" in text_problem(body, PRIVATE)  # … geht privat aber nicht online
+
+
+def test_long_text_is_shortened_before_the_note():
+    photos = [
+        InventoryPhoto(kind="own", sort_order=0, filename="a.jpg"),
+        InventoryPhoto(kind="official", source="Rebrickable", sort_order=1, filename="b.jpg"),
+    ]
+    item = SimpleNamespace(photos=photos, condition="NEW_SEALED")
+    body = with_sales_note("Wort " * 780, PRIVATE)
+    result = with_image_note(body, item, "KLEINANZEIGEN")
+    assert len(result) <= KA_BODY_MAX and " …" in result
+    assert f"{PRIVATE_NOTE}\n\nHinweis: Das letzte Bild" in result
+
+
+# ── Umschalten ───────────────────────────────────────────────────────
+
+
+async def test_switching_changes_draft_text_and_floor_and_back(db, photo_root):
+    draft, item = _draft(db, photo_root)
+    before = draft.body
+    assert (await load_rules(db)).sales_mode is PRIVATE
+
+    await _switch(db, "commercial")
+    assert draft.body == f"{before}\n\n{COMMERCIAL_NOTE}"
+    rules = await load_rules(db)
+    assert cost_floor(item, "EBAY", 6.99, rules) == 633.46  # (550 + 6,99 + 0,45) / 0,88
+
+    await _switch(db, "private")
+    assert draft.body == f"{before}\n\n{PRIVATE_NOTE}"
+    assert cost_floor(item, "EBAY", 6.99, await load_rules(db)) == 556.99
+
+
+async def test_running_ads_keep_their_text_and_are_counted(db, photo_root, fake):
+    listing, _item = await _published(db, fake, photo_root)
+    text = listing.body
+    assert (await sales_modes(session=db)).running_mismatches == 0
+    await _switch(db, "commercial")
+    overview = await sales_modes(session=db)
+    assert listing.body == text
+    assert (overview.current, overview.running_mismatches) == (COMMERCIAL, 1)
+    assert {(m.mode, len(m.fees)) for m in overview.modes} == {(PRIVATE, 2), (COMMERCIAL, 2)}
+
+
+async def test_switching_moves_the_floor_in_the_due_overview(db, photo_root, fake):
+    listing, item = await _published(db, fake, photo_root)
+    listing.min_price = None
+    listing.suggested_price, listing.suggestion_at = 640.0, datetime.now(UTC)
+    listing.listed_at = date.today() - timedelta(days=30)
+    db._session.commit()
+    assert (await due_adjustments(session=db)).suggestions[0].floor == 560.99  # 75192: Paketmasse bekannt, 10,99 €
+    await _switch(db, "commercial")
+    assert (await due_adjustments(session=db)).suggestions[0].floor == 638.0
+
+
+async def test_saving_other_settings_leaves_drafts_alone(db, photo_root):
+    draft, _item = _draft(db, photo_root)
+    before = draft.body
+    await update_settings([SettingUpdate(key="pricing_max_drops", value="4")], session=db)
+    await _switch(db, "private")  # galt schon
+    assert draft.body == before
+
+
+@pytest.mark.parametrize("value", ["", None, "gewerblich", "PRIVATE"])
+async def test_invalid_mode_is_rejected(db, value):
+    with pytest.raises(HTTPException) as error:
+        await _switch(db, value)
+    assert error.value.status_code == 400
+
+
+async def test_broken_value_in_the_database_means_private(db):
+    db.add(AppSetting(key="sales_mode", value="kaputt", category="sales"))
+    await db.flush()
+    assert (await load_rules(db)).sales_mode is PRIVATE
+
+
+async def test_open_posting_job_blocks_the_switch(db, photo_root):
+    draft, item = _draft(db, photo_root, platform="KLEINANZEIGEN")
+    await ka_posting.request_posting(db, draft, item, dry_run=False, now=datetime.now(UTC))
+    await db.commit()
+    before = draft.body
+    with pytest.raises(HTTPException) as error:
+        await _switch(db, "commercial")
+    await db.rollback()
+    assert error.value.status_code == 409 and "Offene Einstell-Aufträge: 1" in error.value.detail
+    assert draft.body == before and (await load_rules(db)).sales_mode is PRIVATE
+
+
+# ── Neue Texte ───────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("ai_works", [True, False])
+@pytest.mark.parametrize(("mode", "note"), [("private", PRIVATE_NOTE), ("commercial", COMMERCIAL_NOTE)])
+async def test_new_drafts_carry_the_note_of_the_mode(db, photo_root, monkeypatch, ai_works, mode, note):
+    seen = []
+
+    class _Provider:
+        async def write_listing(self, **kwargs):
+            seen.append(kwargs["sales_mode"])
+            if not ai_works:
+                raise AIProviderError("aus")
+            return ListingText(title="Titel", body="Schönes Set.", platform_category="")
+
+    monkeypatch.setattr(listing_prepare, "get_provider", _Provider)
+    _listing, item = _draft(db, photo_root)
+    await _switch(db, mode)
+    prepared = await prepare_listing(item.id, ListingPrepareRequest(platform="KLEINANZEIGEN", price=700), session=db)
+    assert prepared.listing.body.endswith(f"\n\n{note}")
+    assert seen == [mode]
+    assert ("Platzhalter" in (prepared.warning or "")) is (mode == "commercial")
+
+
+async def test_prepare_fixes_a_draft_imported_with_the_other_text(db, photo_root):
+    await _switch(db, "commercial")
+    draft, item = _draft(db, photo_root)
+    draft.body = f"LEGO 75192.\n\n{PRIVATE_NOTE}"
+    await db.commit()
+    prepared = await prepare_listing(item.id, ListingPrepareRequest(platform="EBAY"), session=db)
+    assert prepared.text_source == "ENTWURF"
+    assert prepared.listing.body == f"LEGO 75192.\n\n{COMMERCIAL_NOTE}"
+
+
+@pytest.mark.parametrize(("mode", "seller"), [(PRIVATE, "Privatverkaeufe"), (COMMERCIAL, "gewerblichen Anbieter")])
+def test_ai_is_told_to_leave_legal_text_to_the_app(mode, seller):
+    prompt = _listing_system(mode)
+    assert seller in prompt and "Schreibe nichts zu" in prompt and "Widerruf" in prompt
+
+
+# ── Einstellen ───────────────────────────────────────────────────────
+
+
+async def test_placeholders_never_go_online(db, photo_root, fake, client):
+    ebay, item = _draft(db, photo_root)
+    ka, ka_item = _draft(db, photo_root, platform="KLEINANZEIGEN")
+    await _switch(db, "commercial")
+    rules = await load_rules(db)
+    async with client:
+        with pytest.raises(EbayInputError, match="Platzhalter"):
+            await ebay_listing.publish_listing(ebay, item, client, photo_root=photo_root, rules=rules)
+    with pytest.raises(ka_posting.PostingError, match="Platzhalter"):
+        await ka_posting.request_posting(db, ka, ka_item, dry_run=False, now=datetime.now(UTC))
+    assert fake.calls == []
+
+
+async def test_commercial_publish_needs_its_own_return_policy(db, photo_root, fake, client, monkeypatch):
+    monkeypatch.setattr(settings, "ebay_return_policy_id", "PRIVAT-OHNE-RUECKNAHME")
+    listing, item = _draft(db, photo_root)
+    listing.body = f"LEGO 75192.\n\n{VETTED}"
+    rules = PricingRules(sales_mode=COMMERCIAL)
+    async with client:
+        with pytest.raises(EbayError, match="Lego-Arbitrage gewerblich"):
+            await ebay_listing.publish_listing(listing, item, client, photo_root=photo_root, rules=rules)
+        assert fake.offers == {}
+        fake.policies["return"].append({"returnPolicyId": "R-GEW", "name": "Lego-Arbitrage gewerblich"})
+        await ebay_listing.publish_listing(listing, item, client, photo_root=photo_root, rules=rules)
+    offer = next(iter(fake.offers.values()))
+    assert offer["listingPolicies"]["returnPolicyId"] == "R-GEW"
+    assert "IMPRESSUM-GEPRUEFT" in offer["listingDescription"]
+    assert listing.min_price == 633.46
+
+
+async def test_commercial_setup_creates_no_return_policy(monkeypatch, fake):
+    monkeypatch.setattr(settings, "ebay_location_postal_code", "10115")
+    monkeypatch.setattr(settings, "ebay_location_city", "Berlin")
+    fake.policies = {"fulfillment": [], "payment": [], "return": []}
+    lines = []
+    async with EbayClient(CONFIG, confirmed=True, transport=httpx.MockTransport(fake.handler)) as client:
+        await ensure_setup(client, out=lines.append, sales_mode=COMMERCIAL)
+    assert fake.policies["return"] == [] and len(fake.policies["fulfillment"]) == 1
+    assert "Lego-Arbitrage gewerblich" in lines[0]
+

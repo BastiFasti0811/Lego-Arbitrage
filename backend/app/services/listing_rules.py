@@ -13,6 +13,7 @@ from enum import StrEnum
 from app.config import settings
 from app.models.listing import ListingPlatform, ListingPriceChange, PriceChangeSource, PriceType
 from app.services.pricing_rules import DEFAULT_RULES, PricingRules
+from app.services.sales_mode import FEES
 
 # Laengstes Beschreibungsfeld, das Kleinanzeigen annimmt.
 KA_BODY_MAX = 4000
@@ -29,18 +30,8 @@ def round_price(value: float, below: float, step: float) -> float:
     return float(rounded.quantize(_CENT, rounding=ROUND_HALF_UP))
 
 
-def platform_fee(platform: str) -> tuple[float, float]:
-    """Anteilige und feste Verkaufsgebuehr. Kleinanzeigen: privat kostenlos."""
-    if platform != ListingPlatform.EBAY.value:
-        return 0.0, 0.0
-    return (
-        settings.ebay_provision_rate + settings.ebay_payment_rate,
-        settings.ebay_provision_fixed + settings.ebay_payment_fixed,
-    )
-
-
 def cost_floor(item, platform: str, shipping_cost: float | None, rules: PricingRules = DEFAULT_RULES) -> float | None:
-    """Kosten-Untergrenze je Stueck: Einkauf, Mindestmarge, Versand und Gebuehren.
+    """Kosten-Untergrenze je Stueck: Einkauf, Mindestmarge, Versand und Gebuehren des Verkaufsmodus.
 
     None ohne Einkaufspreis. `shipping_cost` None (Paketmasse unbekannt) rechnet
     mit der Versandpauschale, damit die Grenze nicht zu tief liegt."""
@@ -48,8 +39,9 @@ def cost_floor(item, platform: str, shipping_cost: float | None, rules: PricingR
         return None
     invested = item.buy_price + (item.buy_shipping or 0)
     shipping = settings.ebay_shipping_cost if shipping_cost is None else shipping_cost
-    rate, fixed = platform_fee(platform)
-    floor = (invested * (1 + rules.min_margin_percent / 100) + shipping + fixed) / (1 - rate)
+    costs = invested * (1 + rules.min_margin_percent / 100) + shipping
+    fee = FEES.get((rules.sales_mode, platform))
+    floor = fee.price_covering(costs) if fee else costs  # unbekannte Plattform lehnt validate_activation ab
     # Erst Float-Rauschen weg, dann aufrunden: die Grenze deckt die Kosten auf den Cent.
     return float(Decimal(str(round(floor, 6))).quantize(_CENT, rounding=ROUND_CEILING))
 
