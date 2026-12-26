@@ -18,6 +18,9 @@ from enum import StrEnum
 from urllib.parse import urlparse
 
 import structlog
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.ai import AIProviderError, ListingText, get_provider
 from app.domain.condition import condition_ad_label, condition_ad_title_suffix, condition_value_factor
@@ -27,11 +30,15 @@ from app.models.inventory import InventoryItem, InventoryItemType, InventoryStat
 from app.models.listing import OPEN_LISTING_STATUSES, Listing, ListingPlatform, ListingStatus, PriceType
 from app.services.listing_rules import (
     compute_next_check,
+    cost_floor,
     default_min_price,
     default_price_type,
+    round_price,
     validate_activation,
 )
 from app.services.official_image import sync_image_note
+from app.services.pricing_rules import DEFAULT_RULES, PricingRules
+from app.services.sales_mode import SalesMode, text_problem, with_sales_note
 
 logger = structlog.get_logger()
 
@@ -93,39 +100,76 @@ def condition_market_price(item: InventoryItem) -> float | None:
     return round(item.current_market_price * condition_value_factor(item.condition), 2)
 
 
-def draft_price(item: InventoryItem, listing: Listing | None, body_price: float | None) -> float | None:
+@dataclass(frozen=True)
+class StartPrice:
+    """Preisvorschlag fuer eine neue Anzeige und worauf er beruht."""
+
+    price: float
+    note: str
+    from_sales: bool  # genug Verkaeufe: Preis nach Regel. Sonst nur ein Anhaltspunkt.
+
+
+def start_price(item: InventoryItem, now: datetime, rules: PricingRules = DEFAULT_RULES) -> StartPrice | None:
+    """Startpreis (#48): Median der Verkaeufe minus Sicherheitsabschlag.
+
+    Zaehlt nur erzielte eBay-Verkaufspreise, nie Angebote oder Haendlerpreise.
+    Reichen sie nicht, kommt der bisherige Schaetzwert mit dem Vermerk "Zu wenig
+    Daten": Marktpreis nach Zustand, Mitte der KI-Spanne oder 1,5-facher
+    Einkaufspreis. KI-Spanne und Einkaufspreis gelten schon fuer den Zustand."""
+    count = item.sold_sample_size or 0
+    stale = count > 0 and is_market_price_stale(item.sold_checked_at, now)
+    if item.sold_median_price and count >= rules.min_sample and not stale:
+        # Sonstige Artikel werden ohne Zustand gesucht, der Median mischt schon.
+        factor = 1.0 if item.item_type == InventoryItemType.GENERIC.value else condition_value_factor(item.condition)
+        value = item.sold_median_price * factor
+        discount = rules.start_discount_percent
+        note = f"Median aus {count} Verkäufen{' nach Zustand' if factor != 1 else ''} minus {discount:g} %"
+        price = round_price(value * (1 - discount / 100), value, rules.round_step)
+        return StartPrice(price=price, note=note.replace(".", ","), from_sales=True)
+
+    market = condition_market_price(item)
+    if market is not None:
+        price, basis = market, "Marktpreis"
+    elif item.ai_price_min is not None and item.ai_price_max is not None:
+        price, basis = (item.ai_price_min + item.ai_price_max) / 2, "KI-Preisspanne"
+    elif item.buy_price is not None:
+        price, basis = item.buy_price * 1.5, "Einkaufspreis"
+    else:
+        return None
+    if stale and count >= rules.min_sample:
+        why = f"Verkaufsdaten veraltet ({count} Verkäufe)"
+    else:
+        why = f"Zu wenig Daten ({count} von {rules.min_sample} Verkäufen{', veraltet' if stale else ''})"
+    note = f"{why}: Schätzung aus {basis}, bitte prüfen"
+    return StartPrice(price=round(price, 2), note=note, from_sales=False)
+
+
+def draft_price(
+    item: InventoryItem,
+    listing: Listing | None,
+    body_price: float | None,
+    rules: PricingRules = DEFAULT_RULES,
+) -> float | None:
     """Preis-Fallback-Kette fuer Entwuerfe und Text-Refresh.
 
     Reihenfolge: expliziter Preis aus dem Request-Body, dann der laufende
     Anzeigenpreis eines schon eingestellten Listings (ACTIVE/PAUSED — beim
-    Text-Refresh gibt es keinen Body-Preis), dann der Marktpreis der Position
-    nach Zustand (`condition_market_price`), dann die Mitte der KI-Preisspanne
-    (nur wenn beide Grenzen bekannt sind), dann der 1,5-fache Einkaufspreis.
+    Text-Refresh gibt es keinen Body-Preis), dann `start_price`.
     None, wenn keine Quelle greift.
-
-    Die KI-Spanne und der Einkaufspreis bleiben ohne Abschlag: die KI sieht den
-    Zustand auf den Fotos, und der Einkaufspreis wurde schon fuer genau diesen
-    Zustand bezahlt.
     """
     if body_price is not None:
         return body_price
     if listing is not None and listing.status in (ListingStatus.ACTIVE.value, ListingStatus.PAUSED.value):
         return listing.current_price
-    market = condition_market_price(item)
-    if market is not None:
-        return market
-    if item.ai_price_min is not None and item.ai_price_max is not None:
-        return (item.ai_price_min + item.ai_price_max) / 2
-    if item.buy_price is not None:
-        return item.buy_price * 1.5
-    return None
+    proposal = start_price(item, datetime.now(UTC), rules)
+    return proposal.price if proposal is not None else None
 
 
 def stale_market_warning(item: InventoryItem, now: datetime) -> str | None:
     """Hinweis, wenn der Preisvorschlag auf einem veralteten Marktwert beruht.
 
-    Nur fuer den Fall, dass `draft_price` tatsaechlich beim Marktwert landet;
-    der Aufrufer prueft, dass weder Body- noch Listing-Preis greifen.
+    Nur fuer den Fall, dass `start_price` tatsaechlich beim Marktwert landet;
+    der Aufrufer prueft, dass weder Body-, Listing- noch Verkaufspreise greifen.
     """
     if condition_market_price(item) is None:
         return None
@@ -176,7 +220,9 @@ def check_item_can_be_listed(item: InventoryItem) -> None:
         raise ListingPrepareError("Entwurf zuerst bestaetigen")
 
 
-async def write_text(item: InventoryItem, *, platform: str, price: float, price_type: str) -> ListingText:
+async def write_text(
+    item: InventoryItem, *, platform: str, price: float, price_type: str, sales_mode: SalesMode = SalesMode.PRIVATE
+) -> ListingText:
     """Nur die KI. Fehler gehen als AIProviderError an den Aufrufer."""
     provider = get_provider()
     return await provider.write_listing(
@@ -187,17 +233,40 @@ async def write_text(item: InventoryItem, *, platform: str, price: float, price_
         price=price,
         price_type=price_type,
         quantity=item.quantity,
+        sales_mode=sales_mode,
     )
 
 
-def apply_text(listing: Listing, text: ListingText) -> None:
+def apply_text(
+    listing: Listing, item: InventoryItem, text: ListingText, sales_mode: SalesMode = SalesMode.PRIVATE
+) -> None:
+    """Neuen Text samt Baustein zum Verkaufsmodus und Bildhinweis eintragen."""
     listing.title = text.title[:TITLE_MAX_LENGTH]
-    listing.body = text.body
+    listing.body = with_sales_note(text.body, sales_mode)
     listing.platform_category = text.platform_category or None
+    sync_image_note(listing, item)
+
+
+async def switch_drafts(session: AsyncSession, mode: SalesMode) -> int:
+    """Texte aller Entwuerfe auf den neuen Verkaufsmodus umstellen. Committet nicht.
+
+    Laufende Anzeigen bleiben, wie sie auf der Plattform stehen."""
+    rows = await session.execute(
+        select(Listing)
+        .where(Listing.status == ListingStatus.DRAFT.value, Listing.body.is_not(None))
+        .options(selectinload(Listing.item).selectinload(InventoryItem.photos))
+    )
+    changed = 0
+    for listing in rows.scalars():
+        before = listing.body
+        listing.body = with_sales_note(before, mode)
+        sync_image_note(listing, listing.item)
+        changed += listing.body != before
+    return changed
 
 
 async def prepare_listing_draft(
-    item: InventoryItem, platform: str, *, price: float | None = None
+    item: InventoryItem, platform: str, *, price: float | None = None, rules: PricingRules = DEFAULT_RULES
 ) -> PreparedDraft:
     """Legt den Entwurf an oder frischt den vorhandenen auf. Committet nicht.
 
@@ -216,11 +285,14 @@ async def prepare_listing_draft(
     if price is not None and price <= 0:
         raise ListingPrepareError("Preis muss groesser 0 sein")
     existing_price = existing.current_price if existing is not None else None
-    from_market = price is None and not existing_price
-    resolved_price = price if price is not None else existing_price or draft_price(item, None, None)
+    now = datetime.now(UTC)
+    proposal = start_price(item, now, rules) if price is None and not existing_price else None
+    resolved_price = price or existing_price or (proposal.price if proposal else None)
     if resolved_price is None:
         raise ListingPrepareError("Kein Preis ermittelbar — bitte Preis angeben")
-    stale_warning = stale_market_warning(item, datetime.now(UTC)) if from_market else None
+    price_warning = None
+    if proposal is not None and not proposal.from_sales:
+        price_warning = " · ".join(filter(None, (proposal.note, stale_market_warning(item, now))))
     resolved_price = round(resolved_price, 2)
 
     created = existing is None
@@ -232,31 +304,47 @@ async def prepare_listing_draft(
             platform=platform,
             status=ListingStatus.DRAFT.value,
             price_type=default_price_type(platform),
-            check_interval_days=14,
-            price_drop_percent=10.0,
+            check_interval_days=rules.first_drop_days,
+            price_drop_percent=rules.drop_percent,
         )
     listing.current_price = resolved_price
+    if proposal is not None:
+        listing.price_note = proposal.note
+    elif price is not None:
+        listing.price_note = None  # Preis von Hand
 
     # Der Preis steht im Text. Kommt ein anderer Preis, waere der alte Text falsch.
     price_unchanged = existing_price is None or existing_price == resolved_price
     if listing.title and listing.body and price_unchanged:
+        problem = text_problem(listing.body, rules.sales_mode)
+        if problem:  # z. B. importiert, waehrend schon der andere Modus galt
+            listing.body = with_sales_note(listing.body, rules.sales_mode)
+            problem = text_problem(listing.body, rules.sales_mode)
         sync_image_note(listing, item)
         return PreparedDraft(
-            listing=listing, created=created, text_source=TextSource.EXISTING, warning=stale_warning
+            listing=listing,
+            created=created,
+            text_source=TextSource.EXISTING,
+            warning=" · ".join(filter(None, (price_warning, problem))) or None,
         )
 
     warning = None
     try:
-        text = await write_text(item, platform=platform, price=resolved_price, price_type=listing.price_type)
+        text = await write_text(
+            item,
+            platform=platform,
+            price=resolved_price,
+            price_type=listing.price_type,
+            sales_mode=rules.sales_mode,
+        )
         source = TextSource.AI
     except AIProviderError as exc:
         logger.warning("listing.prepare_ai_fallback", item_id=item.id, platform=platform, error=exc.detail)
         text = template_listing_text(item, price=resolved_price, price_type=listing.price_type)
         source = TextSource.TEMPLATE
         warning = f"KI-Text nicht verfügbar ({exc.detail}) — Vorlagentext verwendet"
-    apply_text(listing, text)
-    sync_image_note(listing, item)
-    warning = " · ".join(w for w in (stale_warning, warning) if w) or None
+    apply_text(listing, item, text, rules.sales_mode)
+    warning = " · ".join(filter(None, (price_warning, warning, text_problem(listing.body, rules.sales_mode)))) or None
     return PreparedDraft(listing=listing, created=created, text_source=source, warning=warning)
 
 
@@ -290,12 +378,14 @@ def activate_draft(
     min_price: float | None = None,
     listed_at: date | None = None,
     shipping_cost: float | None = None,
+    rules: PricingRules = DEFAULT_RULES,
 ) -> None:
     """Entwurf -> aktiv, sobald die Anzeige steht. Committet nicht.
 
     Gemeinsamer Weg fuer "Adresse einfuegen" in der App und fuer den
     Einstell-Agenten: Preis kommt vom Entwurf (ausser er wird mitgegeben),
-    Datum ist heute, Schmerzgrenze 70 % plus `shipping_cost` (`shipping_cost_for`)."""
+    Datum ist heute, Schmerzgrenze die Kosten-Untergrenze mit `shipping_cost`
+    (`shipping_cost_for`), leer nach `default_min_price`."""
     if listing.status != ListingStatus.DRAFT.value:
         raise ListingPrepareError("Nur ein Entwurf laesst sich aktiv schalten")
     check_item_can_be_listed(item)
@@ -307,7 +397,9 @@ def activate_draft(
     resolved_price = price if price is not None else listing.current_price
     if resolved_price is None:
         raise ListingPrepareError("Der Entwurf hat keinen Preis — bitte Preis angeben")
-    resolved_min = min_price if min_price is not None else default_min_price(resolved_price, shipping_cost)
+    resolved_min = min_price
+    if resolved_min is None:
+        resolved_min = default_min_price(resolved_price, cost_floor(item, listing.platform, shipping_cost, rules))
     error = validate_activation(listing.platform, resolved_price, resolved_min)
     if error:
         raise ListingPrepareError(error)
@@ -316,6 +408,7 @@ def activate_draft(
     listing.status = ListingStatus.ACTIVE.value
     listing.url = url
     listing.current_price = resolved_price
+    listing.price_note = None  # mit dem Einstellen bestaetigt
     listing.min_price = resolved_min
     listing.listed_at = resolved_date
     listing.next_check_at = compute_next_check(resolved_date, listing.check_interval_days)

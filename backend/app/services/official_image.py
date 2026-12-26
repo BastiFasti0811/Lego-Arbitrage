@@ -16,6 +16,7 @@ from app.models.inventory import InventoryItem
 from app.models.listing import Listing, ListingPlatform
 from app.services.catalog import CatalogError, CatalogImage, CatalogNotFoundError, CatalogProvider
 from app.services.listing_rules import KA_BODY_MAX
+from app.services.sales_mode import split_sales_note
 
 JPEG_QUALITY = 88
 
@@ -70,8 +71,9 @@ def with_image_note(body: str | None, item: InventoryItem, platform: str) -> str
     photo = official_photo(item)
     if photo is None or not own_photos(item) or not allows_official_image(item.condition, platform):
         return text
-    text = text.rstrip()
-    note = f"\n\n{_NOTE_START} (Quelle: {photo.source}), kein Foto des angebotenen Artikels."
+    # Der Baustein zum Verkaufsmodus steht vor dem Hinweis und wird nie mitgekuerzt.
+    text, sales_note = split_sales_note(text.rstrip())
+    note = f"{sales_note}\n\n{_NOTE_START} (Quelle: {photo.source}), kein Foto des angebotenen Artikels."
     if platform == ListingPlatform.KLEINANZEIGEN.value:
         text = _make_room(text, note)
     return text + note

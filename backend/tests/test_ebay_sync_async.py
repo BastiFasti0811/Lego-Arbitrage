@@ -103,7 +103,7 @@ async def _add_item(sessions, *, quantity=1, status=InventoryStatus.HOLDING, oth
             InventoryItem(
                 set_number="75192",
                 set_name="Millennium Falcon",
-                buy_price=500.0,
+                buy_price=100.0,
                 buy_shipping=0.0,
                 buy_date=date(2026, 1, 10),
                 quantity=quantity,

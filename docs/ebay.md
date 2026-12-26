@@ -9,7 +9,7 @@ Entscheidung und Grenzen: [ADR 0002, Nachtrag 2026-11-02](adr/0002-kein-automati
 | Fotos hochladen | Media API `createImageFromFile` | beim Einstellen; unsere Fotos sind nicht öffentlich, eBay braucht EPS-Adressen |
 | Artikel anlegen | `createOrReplaceInventoryItem` (SKU `LA-S-<item>-<listing>`, Produktion `LA-P-…`) | beim Einstellen |
 | Angebot anlegen/aktualisieren | `createOffer` / `updateOffer`, Festpreis, EBAY_DE, Kategorie 19006 | beim Einstellen |
-| Veröffentlichen | `publishOffer` → Listing ACTIVE, URL, Schmerzgrenze 70 % plus Versandpreis | beim Einstellen |
+| Veröffentlichen | `publishOffer` → Listing ACTIVE, URL, Schmerzgrenze = Kosten-Untergrenze | beim Einstellen |
 | Preis ändern | `bulkUpdatePriceQuantity`, höchstens 250 je Angebot in 24 Stunden | Preis im aktiven Listing ändern oder Preisvorschlag übernehmen |
 | Beenden | `withdrawOffer`, dann `getOrders` für dieses Angebot → Listing ENDED, bei gefundenem Verkauf SOLD | Knopf „Beenden“ |
 | Sendungsnummer melden | `getOrders` bzw. `getOrder`, `getShippingFulfillments`, dann `createShippingFulfillment` | „Sendungsnummer an eBay melden“ unter „Verkäufe“ |
@@ -51,7 +51,7 @@ Steht an der Bestellung schon eine andere Nummer, ändert die App sie nicht; das
 
 Eingestellt wird nur auf Klick („In der eBay-Sandbox einstellen“ / „Auf eBay einstellen“ im eBay-Entwurf) oder per `ebay_setup publish`. Ohne Zugangsdaten zeigt die App keinen Knopf, und der Abgleich tut nichts.
 
-Der Preis kommt aus dem Entwurf: `draft_price` rechnet den Zustandsabschlag schon ein, danach greift die Preistreppe aus PR 3 über die Anpassungsvorschläge.
+Der Preis kommt aus dem Entwurf: `draft_price` rechnet den Zustandsabschlag schon ein, danach greift die Senkungsregel über die Anpassungsvorschläge (`CONTEXT.md`).
 
 ## Was nur Sebastian tun kann (Schrittliste)
 
@@ -105,6 +105,7 @@ Ab hier kann ein Agent weitermachen (Schritt 11 bis 13), du musst nicht dabei se
 3. In `backend/.env` zuerst `EBAY_DRY_RUN=true` setzen, dann die Sandbox-Werte ersetzen: `EBAY_ENVIRONMENT=production`, neue Client-ID, neues Secret, neuer RuName. Den alten `EBAY_REFRESH_TOKEN` löschen.
 4. A.6 bis A.9 wiederholen, Consent diesmal **mit deinem echten eBay-Konto**.
 5. Hast du in eBay schon Geschäftsrichtlinien (Versand, Zahlung, Rücknahme), nimmt die App sie, wenn es je Art genau eine gibt oder eine „Lego-Arbitrage“ heißt; sonst die IDs als `EBAY_FULFILLMENT_POLICY_ID`, `EBAY_PAYMENT_POLICY_ID`, `EBAY_RETURN_POLICY_ID` eintragen. Ohne Richtlinien legt `ebay_setup setup --confirm` sie an (nach Schritt 6).
+   Im Verkaufsmodus gewerblich gilt für die Rücknahme nur eine Richtlinie namens „Lego-Arbitrage gewerblich“, die du selbst in eBay anlegst; `EBAY_RETURN_POLICY_ID` zählt dann nicht ([verkaufsmodus.md](verkaufsmodus.md)).
 6. Einen echten Entwurf im Testmodus prüfen (A.10). Erst wenn die Daten stimmen, `EBAY_DRY_RUN=false` setzen und neu starten. Ab dann geht jede bestätigte Aktion an dein echtes Konto.
 
 Der Refresh-Token läuft nach 18 Monaten ab (eBay-Standard); dann A.6 bis A.9 wiederholen. `exchange` meldet das Ablaufdatum.

@@ -19,7 +19,6 @@ from app.models.inventory import InventoryItem, InventoryStatus
 from app.models.listing import Listing, ListingStatus
 from app.services import shipping as shipping_service
 from app.services.dhl_label import Address, LabelError, LabelRequest, get_label_provider
-from app.services.listing_rules import default_min_price
 from app.services.shipping_tariffs import DEFAULT_TARIFFS
 
 TODAY = date(2026, 12, 25)
@@ -138,16 +137,6 @@ def test_parse_dimensions():
     assert parse_dimensions("48×37×9") == (48, 37, 9)
     for bad in (None, "", "48 x 37 cm", "0 x 37 x 9 cm", "groß"):
         assert parse_dimensions(bad) is None
-
-
-def test_floor_adds_shipping_and_never_exceeds_the_price():
-    assert default_min_price(100.0, 6.19) == 76.19
-    assert default_min_price(100.0, None) == 70.0
-    assert default_min_price(15.0, 6.19) == 15.0
-    # Halbe Cents: dieselben Werte wie in frontend/src/components/tariffForm.test.js.
-    assert default_min_price(20.15) == 14.11
-    assert default_min_price(20.15, 4.59) == 18.7
-    assert default_min_price(9.95) == 6.97
 
 
 async def test_label_adapter_is_a_mock_with_payment_step():
@@ -302,6 +291,7 @@ async def test_item_without_known_size_asks_for_it(client, sessions):
     item_id = await _item(sessions)
     assert (await client.get(f"/shipping/items/{item_id}")).json() == {
         "source": None, "source_url": None, "comparison": None,
+        "min_price": {"KLEINANZEIGEN": 61.99, "EBAY": 61.99},  # mit Versandpauschale 6,99 €
     }
     assert (await client.get("/shipping/items/999")).status_code == 404
 
@@ -358,11 +348,11 @@ async def _activate(client, sessions, item_id, **body):
 async def test_activation_adds_shipping_to_the_floor(client, sessions):
     item_id = await _item(sessions, listing=True)
     await client.put(f"/shipping/items/{item_id}/parcel", json=PARCEL)
-    assert await _activate(client, sessions, item_id) == 74.59  # 70 € + GLS XS 4,59 €
+    assert await _activate(client, sessions, item_id) == 59.59  # 50 € + 10 % + GLS XS 4,59 €
 
 
-async def test_activation_without_size_keeps_70_percent(client, sessions):
-    assert await _activate(client, sessions, await _item(sessions, listing=True)) == 70.0
+async def test_activation_without_size_uses_the_flat_rate(client, sessions):
+    assert await _activate(client, sessions, await _item(sessions, listing=True)) == 61.99
 
 
 async def test_own_floor_beats_the_default(client, sessions):
@@ -376,4 +366,4 @@ async def test_manual_listing_adds_shipping_to_the_floor(client, sessions):
     response = await client.post(
         f"/inventory/{item_id}/listings", json={"platform": "KLEINANZEIGEN", "current_price": 100}
     )
-    assert response.json()["min_price"] == 74.59
+    assert response.json()["min_price"] == 59.59

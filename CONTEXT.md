@@ -55,18 +55,27 @@ Die Einordnung, die eine Plattform beim Einstellen verlangt (z. B. Kleinanzeigen
 _Avoid_: Kategorie (allein)
 
 **Anpassungsvorschlag**:
-Vom Tages-Check erzeugter Vorschlag, Preis (und auf Wunsch Text) eines laufenden Listings zu ändern. Wird vom Menschen übernommen, verschoben oder verworfen — nie automatisch ausgeführt.
+Vom Tages-Check erzeugter Vorschlag, Preis (und auf Wunsch Text) eines laufenden Listings zu ändern. Wird vom Menschen übernommen, verschoben oder verworfen. Automatisch ausgeführt wird er nur auf eBay und nur mit der Preisautomatik.
 _Avoid_: Alert, Trigger, Sell-Signal
 
 **Sell-Signal** (`sell_signal_active`):
 Bestehender Hinweis am Artikel: „Jetzt lohnt sich das Einstellen" — Marktlage **vor** dem Listing. Abzugrenzen vom Anpassungsvorschlag, der ein **laufendes** Listing betrifft.
 
 **Schmerzgrenze** (`min_price`):
-Vom Nutzer je Listing gesetzter Mindestpreis. Kein Anpassungsvorschlag unterschreitet ihn. Vorbelegt mit 70 % vom Startpreis plus Versandpreis, höchstens dem Startpreis; ohne Paketmaße nur 70 %.
+Mindestpreis je Listing. Kein Anpassungsvorschlag unterschreitet ihn. Vorbelegt mit der Kosten-Untergrenze; leer, wenn der Einkaufspreis fehlt oder der Startpreis unter den Kosten liegt.
 _Avoid_: Limit, Floor, Mindestgebot
 
+**Kosten-Untergrenze** (`listing_rules.cost_floor`):
+Einkauf samt Einkaufsversand + Mindestmarge (10 %) + Versand + Gebühren, je Stück und bei jedem Check frisch gerechnet. Ohne Paketmaße gilt die Versandpauschale 6,99 €. Welche Gebühren zählen, bestimmt der Verkaufsmodus. Es gilt immer die höhere aus Schmerzgrenze und Kosten-Untergrenze. Ohne Einkaufspreis gibt es sie nicht und damit auch keine Senkung.
+
+**Verkaufsmodus** (`app_settings.sales_mode`, docs/verkaufsmodus.md):
+`private` (Vorgabe) oder `commercial`. Bestimmt die Gebühren in der Kosten-Untergrenze und den Textbaustein samt Kennzeichnung am Ende jedes Anzeigentexts. Umschalten stellt alle Entwürfe um; laufende Anzeigen bleiben unverändert. Gewerblich stehen Widerrufsbelehrung und Impressum nur als Platzhalter im Text, und solange einer drinsteht, stellt die App nichts ein. Welcher Modus richtig ist, entscheidet Sebastian mit dem Steuerberater.
+
+**Startpreis** (`listing_prepare.start_price`):
+Median aus mindestens 5 eBay-Verkäufen (höchstens 7 Tage alt, nach Zustand) minus 5 %. Angebots- und Händlerpreise zählen nicht als Verkäufe. Reicht die Stichprobe nicht, steht ein Schätzwert mit dem Vermerk „Zu wenig Daten“ am Entwurf (`price_note`). Der Vermerk verschwindet, sobald der Preis von Hand gesetzt oder die Anzeige eingestellt ist.
+
 **Versandvergleich** (`app.services.shipping`, docs/versand.md):
-Die passenden Paketklassen von DHL, Hermes, DPD und GLS zu Paketmaßen und Gewicht, günstigste zuerst. Empfohlen werden DHL und die zwei günstigsten anderen, mit Haustürzustellung, Verfolgung und Haftung für den Artikelwert. Die günstigste Empfehlung ist der Versandpreis in der Schmerzgrenze.
+Die passenden Paketklassen von DHL, Hermes, DPD und GLS zu Paketmaßen und Gewicht, günstigste zuerst. Empfohlen werden DHL und die zwei günstigsten anderen, mit Haustürzustellung, Verfolgung und Haftung für den Artikelwert. Die günstigste Empfehlung ist der Versandpreis in der Kosten-Untergrenze.
 
 **Preistabelle** (`app_settings.shipping_tariffs`):
 Tarifzeilen mit Gültigkeit, Quelle und Stand (Tag des Ablesens). In der App unter „Versand“ änderbar; ohne Bearbeitung gilt die Vorgabe im Code.
@@ -74,7 +83,10 @@ Tarifzeilen mit Gültigkeit, Quelle und Stand (Tag des Ablesens). In der App unt
 **Tages-Check** (`app.tasks.listing_check`, täglich 08:05):
 Täglicher Celery-Lauf, der fällige Listings prüft und Anpassungsvorschläge erzeugt. Es gibt kein häufigeres Scanning für Listings. Fällig ist ein ACTIVE-Listing, dessen `next_check_at` erreicht ist und das keinen offenen Vorschlag hat. Telegram bekommt eine Sammelnachricht nur, wenn etwas offen ist; die App zeigt dasselbe unter „Anpassungen“ (`GET /api/listings/due`).
 
-**Preistreppe**:
-Regel des Tages-Checks: je volles Prüfintervall (Default 14 Tage) ohne Preisänderung eine Stufe à `price_drop_percent` (Default 10 %), also 14/28/42 Tage = 1/2/3 Stufen, gerundet auf 1 € (unter 50 €) bzw. 5 €. Liegt der gespeicherte, zustandsbereinigte Marktpreis (Konsens oder eBay-Verkäufe, höchstens 7 Tage alt) unter 90 % der Treppe, gilt er. Nie unter der Schmerzgrenze. Antworten: Übernommen (Preis + Historie, neu planen), Später (3 Tage), Verwerfen (neu planen; die Treppe holt die Stufe nach).
+**Senkungsregel** (`listing_rules.evaluate_drop`):
+Frühestens 21 Tage nach dem Einstellen, 5 % je Senkung, höchstens eine pro Woche (jede Preisänderung zählt) und höchstens 6 je Anzeige. Aufgerundet auf volle Euro, damit nie mehr als 5 % wegfallen. Keine Senkung ohne Einkaufspreis, an der Untergrenze oder wenn Aufrufe oder Beobachter eingetragen sind (`view_count`, `watcher_count`; noch füllt sie nichts automatisch). Parameter stehen in den Einstellungen unter „Preisregeln“, Tage und Prozent zusätzlich je Listing. Jede Preisänderung steht mit altem und neuem Preis, Grund und Herkunft in `listing_price_changes`. Antworten: Übernommen (Preis + Historie, neu planen), Später (3 Tage), Verwerfen (neu planen).
+
+**Preisautomatik** (`auto_pricing`, ab Werk aus):
+Mit dem Schalter senkt der Tages-Check neue Vorschläge auf eBay selbst, sobald Sebastian 20 Senkungsvorschläge einzeln übernommen hat. Kleinanzeigen bleibt beim Vorschlag.
 _Avoid_: Auto-Reduzierung
 _Avoid_: Scan, Monitoring

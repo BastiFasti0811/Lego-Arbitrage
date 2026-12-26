@@ -148,6 +148,7 @@ def _lego_item(**fields):
         set_name="Bucket Wheel Excavator", quantity=1, condition="NEW_SEALED", notes=None,
         current_market_price=600.0, market_price_basis="CONSENSUS", market_price_updated_at=STALE,
         ai_price_min=None, ai_price_max=None, buy_price=None,
+        sold_median_price=None, sold_sample_size=None, sold_checked_at=None,
     )
     return SimpleNamespace(**{**defaults, **fields})
 

@@ -13,7 +13,10 @@ from app.models.base import async_session
 from app.models.inventory import InventoryItem, InventoryStatus
 from app.notifications.delivery import require_delivery
 from app.notifications.telegram_bot import send_listing_check
+from app.services.auto_pricing import apply_automatic_drops
 from app.services.listing_check import plan_listing_check, revert_floor_hints
+from app.services.pricing_rules import load_auto_pricing, load_rules
+from app.services.shipping import shipping_costs_for_active
 from app.tasks.async_runner import run_async as _run_async
 from app.tasks.celery_app import celery_app
 
@@ -39,10 +42,13 @@ async def _check_async(now: datetime | None = None) -> dict:
             )
         )
         items = rows.scalars().all()
-        plan = plan_listing_check(items, now)
+        rules = await load_rules(session)
+        plan = plan_listing_check(items, now, rules, await shipping_costs_for_active(session, items))
         # Vorschlaege zuerst sichern: faellt Telegram aus, stehen sie trotzdem
         # in der App und kommen morgen als "weiter offen" erneut.
         await session.commit()
+        if plan.new_pairs and (await load_auto_pricing(session)).active:
+            await apply_automatic_drops(session, plan, now)
 
         sent = False
         if plan.has_news:
@@ -56,6 +62,7 @@ async def _check_async(now: datetime | None = None) -> dict:
         "needs_message": plan.has_news,
         "checked": plan.checked,
         "new_suggestions": plan.new_suggestions,
+        "auto_applied": len(plan.applied),
         "open_suggestions": len(plan.suggestions),
         "floor_hints": len(plan.floor_hints),
         "sold_leftovers": len(plan.sold_leftovers),
