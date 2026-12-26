@@ -291,7 +291,7 @@ async def test_item_without_known_size_asks_for_it(client, sessions):
     item_id = await _item(sessions)
     assert (await client.get(f"/shipping/items/{item_id}")).json() == {
         "source": None, "source_url": None, "comparison": None,
-        "min_price": {"KLEINANZEIGEN": 61.99, "EBAY": 73.58},  # mit Versandpauschale 6,99 €
+        "min_price": {"KLEINANZEIGEN": 61.99, "EBAY": 61.99},  # mit Versandpauschale 6,99 €
     }
     assert (await client.get("/shipping/items/999")).status_code == 404
 

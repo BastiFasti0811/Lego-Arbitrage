@@ -308,6 +308,7 @@ export const api = {
   // Settings
   listSettings: (category) => request(`/settings/${category ? `?category=${category}` : ""}`),
   updateSettings: (updates) => request("/settings/", { method: "PUT", body: JSON.stringify(updates) }),
+  salesModes: () => request("/settings/sales-modes"),
   testTelegram: () => request("/settings/test-telegram", { method: "POST" }),
 
   // Watchlist

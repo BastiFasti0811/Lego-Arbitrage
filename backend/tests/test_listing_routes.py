@@ -144,7 +144,9 @@ class _FakeProvider:
         self.exc = exc
         self.calls: list[dict] = []
 
-    async def write_listing(self, *, name, condition, notes, platform, price, price_type, quantity=1):
+    async def write_listing(
+        self, *, name, condition, notes, platform, price, price_type, quantity=1, sales_mode="private"
+    ):
         self.calls.append(
             {
                 "name": name,
@@ -154,6 +156,7 @@ class _FakeProvider:
                 "price": price,
                 "price_type": price_type,
                 "quantity": quantity,
+                "sales_mode": sales_mode,
             }
         )
         if self.exc is not None:
@@ -350,7 +353,7 @@ async def test_prepare_creates_draft_with_ai_text_and_price(monkeypatch):
     assert listing.status == "DRAFT"
     assert listing.platform == "KLEINANZEIGEN"
     assert listing.title == "Guter Titel"
-    assert listing.body == "Guter Text."
+    assert listing.body == "Guter Text.\n\nPrivatverkauf, keine Garantie/Rücknahme."
     assert listing.platform_category == "Spielzeug > Lego"
     assert listing.price_type == "VB"
     assert listing.current_price == 45.0  # Preisvorschlag steht im Entwurf
@@ -718,7 +721,7 @@ async def test_refresh_text_uses_current_price_for_active_listing(monkeypatch):
     response = await refresh_listing_text(item_id=1, listing_id=1, session=session)
 
     assert response.title == "Neu"
-    assert response.body == "Neuer Text"
+    assert response.body == "Neuer Text\n\nPrivatverkauf, keine Garantie/Rücknahme."
     assert response.platform_category == "Kategorie"
     assert fake.calls[0]["price"] == 80.0
     assert fake.calls[0]["price_type"] == listing.price_type

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
+import SalesModeComparison from "../components/SalesModeComparison";
 
 const FIELD_CONFIG = [
   {
@@ -53,6 +54,25 @@ const FIELD_CONFIG = [
     enabled: true,
     fields: [
       { key: "ka_autopost_without_approval", label: "Ohne Freigabe je Anzeige einstellen", type: "checkbox" },
+    ],
+  },
+  {
+    category: "sales",
+    title: "Verkaufsmodus",
+    description:
+      "Ob du privat oder gewerblich verkaufst, klärst du mit dem Steuerberater. Der Schalter ändert die Gebühren in der " +
+      "Kosten-Untergrenze und den Textbaustein aller Entwürfe. Laufende Anzeigen und deine Konten bei eBay und Kleinanzeigen ändert er nicht.",
+    enabled: true,
+    fields: [
+      {
+        key: "sales_mode",
+        label: "Ich verkaufe",
+        type: "select",
+        options: [
+          { value: "private", label: "privat" },
+          { value: "commercial", label: "gewerblich" },
+        ],
+      },
     ],
   },
   {
@@ -144,6 +164,27 @@ function SettingsField({ field, sectionEnabled, values, dirtyValues, onChange, m
         <span className={`text-sm ${sectionEnabled ? "text-text-secondary" : "text-text-muted"}`}>
           {field.label}
         </span>
+      </label>
+    );
+  }
+
+  if (field.type === "select") {
+    return (
+      <label className="block text-sm font-medium text-text-secondary">
+        {field.label}
+        <select
+          disabled={!sectionEnabled}
+          value={currentValue}
+          onChange={(event) => onChange(field.key, event.target.value)}
+          className="mt-1.5 block w-full px-3 py-2 rounded-lg border text-sm bg-bg-primary border-border text-text-primary
+            focus:outline-none focus:ring-2 focus:ring-lego-yellow/50 focus:border-lego-yellow"
+        >
+          {field.options.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
       </label>
     );
   }
@@ -255,7 +296,10 @@ export default function Settings() {
   const saveMutation = useMutation({
     mutationFn: (updates) => api.updateSettings(updates),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["settings"] });
+      // Der Verkaufsmodus ändert Entwurfstexte und Untergrenzen, die andere Seiten zeigen.
+      for (const key of ["settings", "listings", "inventory", "dueAdjustments", "shipping"]) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
       setDirtyValues({});
     },
   });
@@ -326,6 +370,8 @@ export default function Settings() {
               onChange={handleChange}
               metaByKey={metaByKey}
             />
+
+            {section.category === "sales" && <SalesModeComparison />}
 
             {section.category === "telegram" && (
               <div className="mt-3 flex items-center gap-3">

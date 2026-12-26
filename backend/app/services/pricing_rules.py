@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.listing import ListingPriceChange, PriceChangeSource
 from app.models.settings import AppSetting
 from app.runtime_settings import as_bool
+from app.services.sales_mode import SETTING_SALES_MODE, SalesMode
 
 logger = structlog.get_logger()
 
@@ -35,6 +36,8 @@ class PricingRules:
     start_discount_percent: float = 5.0
     round_step: float = 1.0
     min_margin_percent: float = 10.0
+    # Bestimmt die Gebuehren in der Kosten-Untergrenze und den Textbaustein (#51).
+    sales_mode: SalesMode = SalesMode.PRIVATE
 
 
 DEFAULT_RULES = PricingRules()
@@ -81,13 +84,13 @@ class AutoPricing:
 
 
 async def load_rules(session: AsyncSession) -> PricingRules:
-    keys = [SETTING_PREFIX + name for name in LIMITS]
+    keys = [SETTING_SALES_MODE, *(SETTING_PREFIX + name for name in LIMITS)]
     rows = await session.execute(select(AppSetting.key, AppSetting.value).where(AppSetting.key.in_(keys)))
     values = {}
     for key, raw in rows.all():
         name = key.removeprefix(SETTING_PREFIX)
         try:
-            values[name] = parse_rule(name, raw)
+            values[name] = SalesMode(raw) if key == SETTING_SALES_MODE else parse_rule(name, raw)
         except ValueError as exc:  # von Hand in der DB verstellt: Vorgabe nehmen
             logger.warning("pricing.invalid_setting", key=key, error=str(exc))
     return PricingRules(**values)
