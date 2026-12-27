@@ -305,6 +305,11 @@ export const api = {
   saveItemParcel: (itemId, parcel) =>
     request(`/shipping/items/${itemId}/parcel`, { method: "PUT", body: JSON.stringify(parcel) }),
 
+  // Startseite (#50). finishTask: nur 90-Tage-Pruefung (mit Antwort) und Kaeufernachricht.
+  dashboard: () => request("/dashboard"),
+  finishTask: (taskId, resolution = null) =>
+    request(`/tasks/${taskId}/done`, { method: "POST", body: JSON.stringify({ resolution }) }),
+
   // Settings
   listSettings: (category) => request(`/settings/${category ? `?category=${category}` : ""}`),
   updateSettings: (updates) => request("/settings/", { method: "PUT", body: JSON.stringify(updates) }),

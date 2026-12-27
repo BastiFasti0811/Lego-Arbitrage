@@ -5,6 +5,7 @@ import { api } from "./api/client";
 import AppLayout from "./layouts/AppLayout";
 import { ToastProvider } from "./components/Toast";
 
+const Start = lazy(() => import("./pages/Start"));
 const LiveFeed = lazy(() => import("./pages/LiveFeed"));
 const AuctionWatch = lazy(() => import("./pages/AuctionWatch"));
 const DealChecker = lazy(() => import("./pages/DealChecker"));
@@ -73,8 +74,8 @@ export default function App() {
                 </AuthGuard>
               }
             >
-              {/* Startseite ist das Inventar (Verkaufs-Cockpit); der Feed bleibt als Tab. */}
-              <Route index element={<Navigate to="/inventar" replace />} />
+              <Route index element={<Navigate to="/start" replace />} />
+              <Route path="start" element={<Start />} />
               <Route path="feed" element={<LiveFeed />} />
               <Route path="auctions" element={<AuctionWatch />} />
               <Route path="checker" element={<DealChecker />} />

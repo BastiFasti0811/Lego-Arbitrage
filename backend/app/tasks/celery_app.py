@@ -45,6 +45,7 @@ celery_app = Celery(
         "app.tasks.goal_digest",
         "app.tasks.listing_check",
         "app.tasks.ebay_sync",
+        "app.tasks.work_tasks",
     ],
 )
 
@@ -147,6 +148,12 @@ celery_app.conf.beat_schedule = {
     "ebay-sync-sales": {
         "task": "app.tasks.ebay_sync.sync_ebay_sales_task",
         "schedule": crontab(minute="7,37"),
+        "options": {"queue": "notifications"},
+    },
+    # Aufgabenliste nachziehen, auch wenn niemand die Startseite oeffnet (90-Tage-Pruefung)
+    "sync-work-tasks": {
+        "task": "app.tasks.work_tasks.sync_work_tasks_task",
+        "schedule": crontab(minute="10,40"),
         "options": {"queue": "notifications"},
     },
     # Pipeline-health watchdog every hour (alerts on stale/failing tasks)

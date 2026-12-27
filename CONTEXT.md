@@ -90,3 +90,16 @@ Frühestens 21 Tage nach dem Einstellen, 5 % je Senkung, höchstens eine pro Woc
 Mit dem Schalter senkt der Tages-Check neue Vorschläge auf eBay selbst, sobald Sebastian 20 Senkungsvorschläge einzeln übernommen hat. Kleinanzeigen bleibt beim Vorschlag.
 _Avoid_: Auto-Reduzierung
 _Avoid_: Scan, Monitoring
+
+**Startseite** (`/start`, `GET /api/dashboard`):
+Offene Aufgaben mit Direktlink, 90-Tage-Liste, neue Posten (14 Tage), aktive Anzeigen und Pipeline-Fehler.
+
+**Aufgabe** (`tasks`-Tabelle, `app.services.work_tasks`):
+Ein Handgriff für Sebastian: Anzeige einstellen oder löschen, eBay-Angebot beenden, Preis bestätigen, Nachricht ansehen, 90-Tage-Prüfung. Aufgaben folgen aus dem Bestand: Der Abgleich (alle 30 min und beim Öffnen der Startseite) legt fehlende an und schließt erledigte. Von Hand schließen lassen sich nur Nachricht und 90-Tage-Prüfung. Käufernachrichten zeigt die App nur an, beantwortet sie nie; eine Datenquelle dafür fehlt noch.
+_Avoid_: Task (das ist ein Celery-Lauf, `app.tasks`)
+
+**90-Tage-Prüfung** (`pruefung_90d`):
+Aufgabe „neu bewerten“, sobald ein Artikel 90 Tage nach seiner ersten Anzeige noch im Bestand ist. Neu-Einstellen setzt die Frist nicht zurück; nie inserierte Artikel zählen nicht. Antworten: weiter warten, bündeln, anderes Portal. Die App hält die Antwort fest und fragt nach 90 Tagen wieder; sie verkauft, bündelt und inseriert nichts.
+
+**Audit-Ereignis** (`events`-Tabelle, `app.models.audit_event`):
+Wer (`human`: Klick in der App, `system`: Celery oder Werkzeug) hat wann was an einem Artikel oder Listing geändert, mit altem und neuem Wert. Ein Hook an der Datenbank-Session schreibt es in derselben Transaktion, deshalb Artikel und Listings nie per `update()` oder rohem SQL ändern. Bleibt beim Löschen erhalten.

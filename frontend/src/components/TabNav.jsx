@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 
 const tabs = [
+  { to: "/start", label: "Start", icon: "\u{1F3E0}" },
   { to: "/inventar", label: "Inventar", icon: "\u{1F4E6}" },
   { to: "/feed", label: "Feed", icon: "\u{1F4E1}" },
   { to: "/auctions", label: "Auktionen", icon: "\u{1F528}" },

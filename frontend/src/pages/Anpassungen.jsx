@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import SuggestionActions from "../components/SuggestionActions";
@@ -41,7 +42,7 @@ function AdLink({ url }) {
 function SuggestionCard({ entry }) {
   const { listing } = entry;
   return (
-    <li className={`bg-bg-card border rounded-xl p-4 space-y-3 ${entry.snoozed ? "border-border opacity-70" : "border-lego-yellow/40"}`}>
+    <li id={`listing-${listing.id}`} className={`bg-bg-card border rounded-xl p-4 space-y-3 ${entry.snoozed ? "border-border opacity-70" : "border-lego-yellow/40"}`}>
       <div className="flex items-start justify-between gap-3">
         <ListingTitle entry={entry} />
         <AdLink url={listing.url} />
@@ -129,6 +130,13 @@ export default function Anpassungen() {
     refetchInterval: 5 * 60_000,
   });
 
+  // Direktlink von der Startseite: /anpassungen#listing-12
+  useEffect(() => {
+    if (!isLoading && window.location.hash) {
+      document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ block: "center" });
+    }
+  }, [isLoading]);
+
   if (isLoading) {
     return <p className="text-text-secondary">Lade fällige Anpassungen …</p>;
   }
@@ -175,7 +183,7 @@ export default function Anpassungen() {
         >
           <ul className="grid gap-3 md:grid-cols-2">
             {leftovers.map((entry) => (
-              <li key={entry.listing.id} className="bg-bg-card border border-no-go/40 rounded-xl p-4 space-y-3">
+              <li id={`listing-${entry.listing.id}`} key={entry.listing.id} className="bg-bg-card border border-no-go/40 rounded-xl p-4 space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <ListingTitle entry={entry} />
                   <AdLink url={entry.listing.url} />

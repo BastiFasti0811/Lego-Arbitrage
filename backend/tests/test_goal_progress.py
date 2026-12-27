@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.api.routes.goals import to_response
 from app.api.routes.settings import NOTIFICATION_TASKS
-from app.models import AuctionDeal, InventoryItem, LegoSet, Listing, Offer
+from app.models import AuctionDeal, AuditEvent, InventoryItem, LegoSet, Listing, Offer
 from app.models.inventory_photo import InventoryPhoto
 from app.models.listing import ListingPriceChange
 from app.notifications.delivery import NotificationDeliveryError
@@ -286,6 +286,7 @@ async def test_daily_summary_task_passes_the_best_deal(monkeypatch):
 _TABLES = [
     LegoSet.__table__, Offer.__table__, InventoryItem.__table__, InventoryPhoto.__table__,
     Listing.__table__, ListingPriceChange.__table__, AuctionDeal.__table__,
+    AuditEvent.__table__,  # der Audit-Hook schreibt bei jedem Artikel mit
 ]
 
 

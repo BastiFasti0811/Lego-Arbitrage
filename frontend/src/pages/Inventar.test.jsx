@@ -207,3 +207,16 @@ describe("Inventar-Seite", () => {
     expect(screen.getByRole("dialog", { name: "Listings" })).toHaveTextContent("Schaufelradbagger");
   });
 });
+
+describe("Direktlink von der Startseite (#50)", () => {
+  it.each([
+    ["1", () => screen.findByRole("dialog", { name: "Listings" }), "Schaufelradbagger"],
+    ["999", () => screen.findByText(/nicht mehr im Bestand/), "nicht mehr im Bestand"],
+  ])("?posten=%s", async (id, find, text) => {
+    window.history.replaceState(null, "", `/inventar?posten=${id}`);
+    api.listInventory.mockResolvedValue([bagger]);
+    renderPage();
+    expect(await find()).toHaveTextContent(text);
+    expect(window.location.search).toBe("");
+  });
+});
