@@ -119,14 +119,21 @@ _PRIVATE_SENTENCE = re.compile(
 # Was in einer gewerblichen Anzeige nicht stehen bleiben darf. Eine Wortliste, keine Rechtspruefung:
 # Sie erkennt gaengige Formulierungen, nicht jede.
 _EXCLUDABLE = (
-    r"(?:garantie(?!karte|schein)|gew(?:ä|ae)hrleistung|(?:sach)?m(?:ä|ae)ngelhaftung"
+    r"(?:garantie(?!karte|schein)|gew(?:ä|ae)hrl(?:eistung|\b)|(?:sach)?m(?:ä|ae)ngelhaftung"
     r"|r(?:ü|ue)cknahme|r(?:ü|ue)ckgabe|umtausch)"
 )
 # Bis zum Satzende. Ein Punkt ohne Leerzeichen danach und ein Einschub in Kommas zaehlen zum Satz.
 _GAP = r"(?:[^.,;!?\n]|\.(?!\s)|,[^.,;!?\n]*,){0,60}?"
-# Zwischen "keine" und dem Wort stehen nur kleingeschriebene Woerter ("gesetzliche", "Haftung und"),
-# sonst schluege "Keine Raucherwohnung, Rücknahme möglich" an.
-_FILLER = r"(?:(?-i:[a-zäöüß]+)\s+|(?:haftung|anspruch|art)\s*[\s,/]\s*){0,3}"
+# Woerter, nach denen der Satz weitergeht, in jeder Schreibweise ("Gesetzliche", "ODER").
+_LINK = (
+    r"(?:\w+(?:lich|ig)e[mnrs]?|(?:jed|weiter|ander|solch|irgendein|irgendwelch)e[mnrs]?"
+    r"|d(?:er|ie|as|es|em|en)|vo[nm]|und|oder|sowie)"
+)
+# Zwischen "keine" und dem Wort stehen nur solche und kleingeschriebene Woerter. Ein beliebiges
+# grossgeschriebenes ist meist ein Hauptwort: "Ohne Versandkosten Rückgabe möglich" ist kein Ausschluss.
+_FILLER = (
+    rf"(?:(?:(?-i:(?!(?:inkl|zzgl)\b)[a-zäöüß]+)|{_LINK})\s+|(?:haftung|anspruch|art)\s*[\s,/]\s*){{0,3}}"
+)
 _PRIVATE_HINT = re.compile(
     "|".join(
         (
@@ -145,6 +152,13 @@ _PRIVATE_HINT = re.compile(
     ),
     re.IGNORECASE,
 )
+# Abkuerzungen, mit denen kein Satz endet. "usw." kann einen beenden, dann geht es gross weiter.
+_ABBREVIATION = (
+    r"\b((?:jegl|gesetzl|ges|gew(?:ä|ae)hrl|s(?:ä|ae)mtl|vertragl|freiw|evtl|ggf|bzw|inkl|einschl|zzgl|ca|gem|lt"
+    r"|nr|abs|[^\W\d_])|(?:usw|etc)(?=\.\s+(?-i:[a-zäöüß])))\.(?=\s|\Z)"
+)
+_ABBREVIATION_DOT = re.compile(_ABBREVIATION, re.IGNORECASE)
+_OPEN_END = re.compile(rf"(?:\b(?:{_LINK}|ist|sind)|{_ABBREVIATION})\Z", re.IGNORECASE)
 _COMMERCIAL_LINE = re.compile(rf"^{COMMERCIAL_LABEL}\b", re.MULTILINE)
 
 
@@ -152,12 +166,35 @@ def _is_commercial(body: str | None) -> bool:
     return bool(_COMMERCIAL_LINE.search(body or ""))
 
 
+def _unwrapped(text: str) -> str:
+    """Text zum Pruefen: umbrochene Saetze wieder in einer Zeile, Abkuerzungen ohne Punkt.
+
+    Ein Umbruch trennt nur dann keinen Satz, wenn die Zeile davor offen endet ("jeglicher") oder
+    die naechste klein weitergeht. Wer alles klein schreibt, beginnt auch neue Saetze klein; dort
+    zaehlt nur ein Verb, das allein keinen Satz beginnt."""
+    lines: list[str] = []
+    previous, capitalized = "", False
+    for line in map(str.strip, text.splitlines()):
+        continues = line.startswith(("ist ", "sind ", "wird ", "werden ")) or (capitalized and line[:1].islower())
+        if previous and line and (continues or _OPEN_END.search(previous)):
+            lines[-1] += f" {line}"
+        else:
+            lines.append(line)
+            capitalized = next((char for char in line if char.isalpha()), "").isupper()
+        previous = line
+    return _ABBREVIATION_DOT.sub(r"\1", "\n".join(lines))
+
+
+def _has_private_hint(text: str) -> bool:
+    return bool(_PRIVATE_HINT.search(_unwrapped(text)))
+
+
 def _without_private_sentence(body: str) -> str:
     """Text ohne den privaten Satz, oder unveraendert, wenn danach noch ein Hinweis uebrig waere.
 
     Dann laesst sich der Text nicht sicher umstellen: Er bleibt ganz, und `text_problem` sperrt ihn."""
     text = _PRIVATE_SENTENCE.sub(lambda match: match["gap"] if match["more"] is not None else "", body)
-    return body if _PRIVATE_HINT.search(text) else text
+    return body if _has_private_hint(text) else text
 
 
 def with_sales_note(body: str | None, mode: SalesMode) -> str | None:
@@ -182,15 +219,6 @@ def with_sales_note(body: str | None, mode: SalesMode) -> str | None:
     return f"{text}\n\n{NOTES[mode]}" if text else NOTES[mode]
 
 
-def split_sales_note(body: str) -> tuple[str, str]:
-    """Text und der angehaengte Baustein samt Leerzeile (leer, wenn er nicht am Ende steht)."""
-    for note in NOTES.values():
-        if body.endswith(f"\n\n{note}"):
-            cut = len(body) - len(note) - 2
-            return body[:cut], body[cut:]
-    return body, ""
-
-
 def text_problem(body: str | None, mode: SalesMode) -> str | None:
     """Warum dieser Text im Modus nicht online gehen darf, sonst None."""
     text = body or ""
@@ -202,6 +230,6 @@ def text_problem(body: str | None, mode: SalesMode) -> str | None:
         return None
     if not _is_commercial(text):
         return f"Im Verkaufsmodus gewerblich fehlt die Zeile „{COMMERCIAL_LABEL}“ — „Inserat vorbereiten“ ergänzt sie"
-    if _PRIVATE_HINT.search(text):
+    if _has_private_hint(text):
         return "Der Text spricht noch von Privatverkauf oder schließt Garantie/Rücknahme aus — Text anpassen"
     return None

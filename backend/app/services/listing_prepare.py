@@ -36,7 +36,7 @@ from app.services.listing_rules import (
     round_price,
     validate_activation,
 )
-from app.services.official_image import sync_image_note
+from app.services.official_image import length_problem, sync_image_note
 from app.services.pricing_rules import DEFAULT_RULES, PricingRules
 from app.services.sales_mode import SalesMode, text_problem, with_sales_note
 
@@ -260,8 +260,7 @@ async def switch_drafts(session: AsyncSession, mode: SalesMode) -> int:
     for listing in rows.scalars():
         before = listing.body
         listing.body = with_sales_note(before, mode)
-        # Nicht kuerzen: Der Weg zurueck braechte den abgeschnittenen Text nicht wieder.
-        sync_image_note(listing, listing.item, shorten=False)
+        sync_image_note(listing, listing.item)
         changed += listing.body != before
     return changed
 
@@ -326,7 +325,7 @@ async def prepare_listing_draft(
             listing=listing,
             created=created,
             text_source=TextSource.EXISTING,
-            warning=" · ".join(filter(None, (price_warning, problem))) or None,
+            warning=" · ".join(filter(None, (price_warning, problem, length_problem(listing, item)))) or None,
         )
 
     warning = None
@@ -345,7 +344,8 @@ async def prepare_listing_draft(
         source = TextSource.TEMPLATE
         warning = f"KI-Text nicht verfügbar ({exc.detail}) — Vorlagentext verwendet"
     apply_text(listing, item, text, rules.sales_mode)
-    warning = " · ".join(filter(None, (price_warning, warning, text_problem(listing.body, rules.sales_mode)))) or None
+    problems = (text_problem(listing.body, rules.sales_mode), length_problem(listing, item))
+    warning = " · ".join(filter(None, (price_warning, warning, *problems))) or None
     return PreparedDraft(listing=listing, created=created, text_source=source, warning=warning)
 
 

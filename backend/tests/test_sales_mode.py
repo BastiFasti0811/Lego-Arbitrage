@@ -190,6 +190,30 @@ def test_round_trip_keeps_everything_around_a_replaced_sentence(sentence):
         "Verkauf erfolgt von privat.",
         "Von privat an privat.",
         "Privatperson",
+        # grossgeschriebenes Wort dazwischen (#91)
+        "Keine Gesetzliche Gewährleistung.",
+        "KEINE Gesetzliche Gewährleistung",
+        "KEINE GESETZLICHE GEWÄHRLEISTUNG",
+        "Keine Gesetzliche oder Freiwillige Garantie.",
+        "Ohne Jede Weitere Garantie.",
+        "KEINE HAFTUNG ODER GARANTIE",
+        # Zeilenumbruch im Satz
+        "Die Gewährleistung\nist ausgeschlossen.",
+        "Die Gewährleistung\r\nist ausgeschlossen.",
+        "- Die Gewährleistung\n  ist ausgeschlossen.",
+        "die gewährleistung\nist ausgeschlossen",
+        "Verkauf unter Ausschluss\nder Gewährleistung.",
+        "Verkauf unter Ausschluss jeglicher\nGewährleistung.",
+        "Garantie und\nRücknahme sind\nausgeschlossen.",
+        "Ausgeschlossen sind\nGarantie und Rücknahme.",
+        # Abkuerzung im Satz
+        "Ausschluss jegl. Gewährleistung",
+        "Ausschluss jegl.\nGewährleistung",
+        "Keine gesetzl. Gewährleistung.",
+        "Die Gewährleistung gem. § 437 Nr. 1 BGB ist ausgeschlossen.",
+        "Rücknahme z. B. bei Nichtgefallen ausgeschlossen.",
+        "Garantie, Rücknahme usw. ausgeschlossen.",
+        "Keine Gewährl.",
     ],
 )
 def test_commercial_text_with_an_exclusion_is_blocked(phrase):
@@ -213,6 +237,25 @@ def test_commercial_text_with_an_exclusion_is_blocked(phrase):
         "Rücknahme 14 Tage, Versand ins Ausland ausgeschlossen.",
         "Rücknahme 14 Tage\nVersand ins Ausland ausgeschlossen",
         "Wir übernehmen keine Haftung für externe Links.",
+        # grossgeschriebenes Wort dazwischen (#91)
+        "KEINE KRATZER, RÜCKNAHME MÖGLICH",
+        "Ohne Versandkosten Rückgabe möglich.",
+        "Keine Kosten bei Rückgabe.",
+        "Keine Zusätzlichen Kosten, Rückgabe möglich.",
+        "KEINE EINSCHRÄNKUNG DER GESETZLICHEN GEWÄHRLEISTUNG",
+        # Zeilenumbruch
+        "Keine Kratzer\nGarantie 12 Monate",
+        "Rücknahme ist möglich\nVersand ins Ausland ausgeschlossen",
+        "Rücknahme 14 Tage\n\nversand ins Ausland ausgeschlossen",
+        "rücknahme 14 tage\nversand ins ausland ausgeschlossen",
+        "- Rücknahme 14 Tage\n- versand ins Ausland ausgeschlossen",
+        "Rücknahme 14 Tage.\nversand ins Ausland ausgeschlossen",
+        "Die gesetzlichen Gewährleistungsrechte\nbleiben unberührt.",
+        # Abkuerzung
+        "Garantie ca. 12 Monate. Auslandsversand ausgeschlossen.",
+        "Garantie, Rechnung usw. Versand ins Ausland ausgeschlossen.",
+        "neu ohne karton inkl. Garantie",
+        "Angaben ohne Gewähr.",
     ],
 )
 def test_harmless_commercial_text_is_not_blocked(phrase):
@@ -232,18 +275,6 @@ def test_vetted_legal_text_is_never_deleted():
     assert with_sales_note(body, COMMERCIAL) == body
     assert with_sales_note(body, PRIVATE) == body  # bleibt stehen …
     assert "gewerblich gekennzeichnet" in text_problem(body, PRIVATE)  # … geht privat aber nicht online
-
-
-def test_long_text_is_shortened_before_the_note():
-    photos = [
-        InventoryPhoto(kind="own", sort_order=0, filename="a.jpg"),
-        InventoryPhoto(kind="official", source="Rebrickable", sort_order=1, filename="b.jpg"),
-    ]
-    item = SimpleNamespace(photos=photos, condition="NEW_SEALED")
-    body = with_sales_note("Wort " * 780, PRIVATE)
-    result = with_image_note(body, item, "KLEINANZEIGEN")
-    assert len(result) <= KA_BODY_MAX and " …" in result
-    assert f"{PRIVATE_NOTE}\n\nHinweis: Das letzte Bild" in result
 
 
 # ── Umschalten ───────────────────────────────────────────────────────
@@ -275,6 +306,31 @@ async def test_switching_never_shortens_a_long_draft_with_image_note(db, photo_r
     assert draft.body.startswith(f"{text}\n\n{COMMERCIAL_NOTE}\n\nHinweis: ") and len(draft.body) > KA_BODY_MAX
     await _switch(db, "private")
     assert draft.body == before
+
+
+@pytest.mark.parametrize("own_legal_text", [False, True])
+async def test_prepare_never_shortens_a_long_draft_after_the_switch(db, photo_root, own_legal_text):
+    draft, item = _draft(db, photo_root, platform="KLEINANZEIGEN")
+    item.photos.append(InventoryPhoto(kind="official", source="Rebrickable", sort_order=9, filename="b.jpg"))
+    text = ("Wort " * 1000)[: KA_BODY_MAX - 172] + " SCHLUSSWORT"
+    before = draft.body = with_image_note(with_sales_note(text, PRIVATE), item, "KLEINANZEIGEN")
+    await db.commit()
+    assert len(before) <= KA_BODY_MAX
+    ka_posting.check_listing_postable(draft, item, PRIVATE)
+
+    await _switch(db, "commercial")
+    if own_legal_text:
+        draft.body = draft.body.replace(COMMERCIAL_NOTE, VETTED)
+    note = VETTED if own_legal_text else COMMERCIAL_NOTE
+    prepared = await prepare_listing(item.id, ListingPrepareRequest(platform="KLEINANZEIGEN"), session=db)
+    assert prepared.listing.body.startswith(f"{text}\n\n{note}\n\nHinweis: ")
+    assert "zu lang" in prepared.warning and ("Platzhalter" in prepared.warning) is not own_legal_text
+    with pytest.raises(ka_posting.PostingError, match="zu lang"):
+        await ka_posting.request_posting(db, draft, item, dry_run=False, now=datetime.now(UTC))
+
+    await _switch(db, "private")
+    await prepare_listing(item.id, ListingPrepareRequest(platform="KLEINANZEIGEN"), session=db)
+    assert draft.body == (before if not own_legal_text else before.replace(PRIVATE_NOTE, VETTED))
 
 
 async def test_running_ads_keep_their_text_and_are_counted(db, photo_root, fake):
@@ -354,6 +410,18 @@ async def test_new_drafts_carry_the_note_of_the_mode(db, photo_root, monkeypatch
     assert prepared.listing.body.endswith(f"\n\n{note}")
     assert seen == [mode]
     assert ("Platzhalter" in (prepared.warning or "")) is (mode == "commercial")
+
+
+async def test_a_new_text_over_the_limit_comes_with_a_warning(db, photo_root, monkeypatch):
+    class _Provider:
+        async def write_listing(self, **kwargs):
+            return ListingText(title="Titel", body="x" * KA_BODY_MAX, platform_category="")
+
+    monkeypatch.setattr(listing_prepare, "get_provider", _Provider)
+    _listing, item = _draft(db, photo_root)
+    prepared = await prepare_listing(item.id, ListingPrepareRequest(platform="KLEINANZEIGEN", price=700), session=db)
+    assert prepared.listing.body == f"{'x' * KA_BODY_MAX}\n\n{PRIVATE_NOTE}"
+    assert "zu lang" in prepared.warning
 
 
 async def test_prepare_fixes_a_draft_imported_with_the_other_text(db, photo_root):
