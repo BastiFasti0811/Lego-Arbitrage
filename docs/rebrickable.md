@@ -50,7 +50,7 @@ Der Adapter sendet je Prozess höchstens eine Anfrage pro Sekunde. Nach 429 wart
 - Inventar → „Bearbeiten“ → „+ Offizielles Bild laden“. Nur auf Klick, nie automatisch.
 - Gespeichert als `kind=official` mit `source` und `source_url`, 1:1, 1600 px, JPEG, weißer Grund.
 - Reihenfolge: hinter allen eigenen Fotos. Ohne eigenes Foto geht es nicht raus, und der Posten gilt weiter als „ohne Foto“.
-- Kennzeichnung: Der Entwurf bekommt den Satz „Hinweis: Das letzte Bild ist ein offizielles Produktbild (Quelle: Rebrickable), kein Foto des angebotenen Artikels.“ Er wird bei jedem Upload und Löschen von Fotos nachgezogen und steht nur da, wenn das Bild auch rausgeht. Hebt erst der Hinweis einen Kleinanzeigen-Text über 4000 Zeichen, wird der Text davor am Ende gekürzt („…“). Im Bild selbst steht nichts, weil eBay Text und Wasserzeichen auf Fotos verbietet.
+- Kennzeichnung: Der Entwurf bekommt den Satz „Hinweis: Das letzte Bild ist ein offizielles Produktbild (Quelle: Rebrickable), kein Foto des angebotenen Artikels.“ Er wird bei jedem Upload und Löschen von Fotos nachgezogen und steht nur da, wenn das Bild auch rausgeht. Hebt der Hinweis einen Kleinanzeigen-Text über 4000 Zeichen, bleibt der Text ganz und das Übergabepaket meldet ihn als zu lang (#91). Im Bild selbst steht nichts, weil eBay Text und Wasserzeichen auf Fotos verbietet.
 - eBay bekommt das Bild nur bei „Neu & Versiegelt“ und „Neu & Geöffnet“. Die [Bilderstandards](https://www.ebay.de/help/policies/listing-policies/grundsatz-zu-den-ebaybilderstandards?id=4370) (gelesen 24.12.2026) verbieten „Standardbilder bei Artikeln, die gebraucht, beschädigt oder defekt sind“.
 
 ## Bildrechte (ungeklärt)

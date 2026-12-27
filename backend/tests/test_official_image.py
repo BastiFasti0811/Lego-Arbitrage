@@ -28,8 +28,9 @@ from app.services.ebay_api import EbayInputError
 from app.services.ka_handover import NO_PHOTOS, build_handover, build_zip
 from app.services.listing_photos import export_photos
 from app.services.listing_rules import KA_BODY_MAX
-from app.services.official_image import with_image_note
+from app.services.official_image import length_problem, with_image_note
 from app.services.sales_cockpit import has_photo
+from app.services.sales_mode import COMMERCIAL_NOTE, SalesMode
 
 NOTE = (
     "Hinweis: Das letzte Bild ist ein offizielles Produktbild (Quelle: Rebrickable), "
@@ -309,24 +310,50 @@ async def test_a_photo_saved_while_the_official_image_loads_still_gets_the_note(
     assert (await _bodies(sessions, item_id))["KLEINANZEIGEN"] == f"Toller Falke.\n\n{NOTE}"
 
 
-async def test_the_note_never_lifts_the_text_over_the_kleinanzeigen_limit(sessions, storage, client, catalog):
+async def test_text_and_note_together_must_fit_the_kleinanzeigen_limit(sessions, storage, client, catalog):
     item_id = await _item(sessions, storage)
     await client.post(f"/inventory/{item_id}/photos/official")
     item = await _load(sessions, item_id)
+    draft = next(x for x in item.listings if x.platform == "KLEINANZEIGEN")
     room = KA_BODY_MAX - len(f"\n\n{NOTE}")
 
-    fits = with_image_note("x" * room, item, "KLEINANZEIGEN")
-    assert fits == "x" * room + f"\n\n{NOTE}" and len(fits) == KA_BODY_MAX
+    draft.body = "x" * room  # der Hinweis fehlt noch und kommt erst bei der Uebergabe dazu
+    handover = build_handover(draft, item)
+    assert handover.missing == []
+    assert handover.body == "x" * room + f"\n\n{NOTE}" and len(handover.body) == KA_BODY_MAX
 
-    long_text = ("Zeile mit Text\n" * 300)[:3990]
-    cut = with_image_note(long_text, item, "KLEINANZEIGEN")
-    assert len(cut) <= KA_BODY_MAX and cut.endswith(f" …\n\n{NOTE}")
-    assert with_image_note(cut, item, "KLEINANZEIGEN") == cut  # kuerzt nicht bei jedem Lauf weiter
+    draft.body += "x"
+    handover = build_handover(draft, item)
+    assert "zu lang: 4001 Zeichen" in handover.missing[0]
+    assert handover.body == draft.body + f"\n\n{NOTE}"  # gemeldet, nicht gekuerzt
+    draft.platform = "EBAY"
+    assert length_problem(draft, item) is None
 
-    assert with_image_note(long_text, item, "EBAY").startswith(long_text.rstrip())
-    # Schon ohne Hinweis zu lang: nicht still kuerzen, das Uebergabepaket meldet es.
-    too_long = "x" * (KA_BODY_MAX + 1)
-    assert with_image_note(too_long, item, "KLEINANZEIGEN").startswith(too_long)
+
+@pytest.mark.parametrize("ending", [COMMERCIAL_NOTE, "Gewerblicher Anbieter\nWIDERRUF-GEPRUEFT\nIMPRESSUM-GEPRUEFT"])
+async def test_photo_changes_never_shorten_a_long_text(sessions, storage, client, catalog, ending):
+    item_id = await _item(sessions, storage, own=1)
+    end = f" SCHLUSSWORT\n\n{ending}"
+    text = "Zeile mit Text\n" * 300
+    text = text[: KA_BODY_MAX - 20 - len(end)] + end
+    async with sessions() as session:
+        listing = (await session.execute(select(Listing).where(Listing.platform == "KLEINANZEIGEN"))).scalar_one()
+        listing.body = text
+        await session.commit()
+
+    official = (await client.post(f"/inventory/{item_id}/photos/official")).json()[-1]
+    assert (await _bodies(sessions, item_id))["KLEINANZEIGEN"] == f"{text}\n\n{NOTE}"
+    photos = (await client.post(f"/inventory/{item_id}/photos", json=_upload())).json()
+    await client.delete(f"/inventory/{item_id}/photos/{photos[0]['id']}")
+    item = await _load(sessions, item_id)
+    draft = next(x for x in item.listings if x.platform == "KLEINANZEIGEN")
+    assert draft.body == f"{text}\n\n{NOTE}"
+    handover = build_handover(draft, item, SalesMode.COMMERCIAL)
+    assert "zu lang" in handover.missing[-1]
+    assert f"{text}\n\n{NOTE}" in _zip(handover, item, storage)[1]
+
+    await client.delete(f"/inventory/{item_id}/photos/{official['id']}")
+    assert (await _bodies(sessions, item_id))["KLEINANZEIGEN"] == text
 
 
 @pytest.mark.parametrize(

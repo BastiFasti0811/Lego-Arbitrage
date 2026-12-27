@@ -248,6 +248,7 @@ class EbaySoldScraper(BaseScraper):
                 sold_count=len(prices),
                 source_url=url,
                 is_reliable=len(prices) >= 5,
+                mixed_conditions=search_type == "all_conditions",
                 notes=f"Median from {len(prices)} sold items ({search_type}, outliers filtered)",
             )
 

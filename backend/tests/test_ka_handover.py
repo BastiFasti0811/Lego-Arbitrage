@@ -146,7 +146,7 @@ def test_other_items_use_the_category_of_the_draft(db):
     [
         ({"photos": ()}, NO_PHOTOS),
         ({"item": {"condition": "UNKNOWN"}}, "Zustand am Posten nicht eingetragen"),
-        ({"body": "x" * 4001}, "Text ist länger als 4000 Zeichen"),
+        ({"body": "x" * 4001}, "Der Text ist zu lang: 4001 Zeichen, Kleinanzeigen nimmt höchstens 4000 — bitte kürzen"),
     ],
 )
 def test_gaps_are_named_but_do_not_block_the_package(db, kwargs, missing):
@@ -229,6 +229,7 @@ async def test_routes_deliver_package_and_url_closes_the_task(db, tmp_path, monk
 
     data = listing_routes.ListingActivateRequest(url=KA_URL)
     assert (await listing_routes.activate_listing(item.id, listing.id, data, session=session)).status == "ACTIVE"
+    assert listing.min_price == 120.99  # 100 € + 10 % Marge + 10,99 € Versand (75192: Paketmasse bekannt)
     with pytest.raises(HTTPException) as exc:
         await routes.get_handover(item.id, listing.id, session=session)
     assert exc.value.status_code == 400

@@ -5,7 +5,8 @@ App bereitet Titel, Text, Preis, Kategorie-Hinweis und Fotos vor, ein Mensch
 stellt ein und traegt die Anzeigen-URL nach (`.../activate`). Dieses Modul ruft
 Kleinanzeigen nicht auf; `CREATE_URL` ist nur ein Link zum Anklicken.
 
-Fehlt etwas (Foto, Zustand), entsteht das Paket trotzdem und nennt die Luecke.
+Fehlt etwas (Foto, Zustand) oder passt der Text nicht zum Verkaufsmodus, entsteht
+das Paket trotzdem und nennt die Luecke.
 """
 
 from __future__ import annotations
@@ -24,12 +25,12 @@ from app.models.inventory import InventoryItem, InventoryItemType
 from app.models.listing import Listing, ListingPlatform, ListingStatus, PriceType
 from app.services.listing_photos import export_photos
 from app.services.listing_prepare import ListingPrepareError, check_item_can_be_listed
-from app.services.listing_rules import KA_BODY_MAX
-from app.services.official_image import with_image_note
+from app.services.official_image import length_problem, with_image_note
+from app.services.sales_mode import SalesMode, text_problem
 
 CREATE_URL = "https://www.kleinanzeigen.de/p-anzeige-aufgeben.html"
 
-# Titelgrenze des Kleinanzeigen-Formulars; die des Textes steht in listing_rules.
+# Titelgrenze des Kleinanzeigen-Formulars. Der Text wird nie gekuerzt (#91), `length_problem` meldet ihn.
 KA_TITLE_MAX = 65
 
 # Auswahlwerte im Feld "Zustand" auf kleinanzeigen.de (Gegenrichtung zu
@@ -84,7 +85,9 @@ def ka_price(price: float) -> int:
     return max(1, math.floor(price + 0.5))
 
 
-def missing_parts(listing: Listing, item: InventoryItem) -> list[str]:
+def missing_parts(
+    listing: Listing, item: InventoryItem, sales_mode: SalesMode = SalesMode.PRIVATE
+) -> list[str]:
     """Was vor dem Einstellen noch fehlt. Leer = einstellbereit."""
     missing = []
     if not own_photos(item):
@@ -93,14 +96,16 @@ def missing_parts(listing: Listing, item: InventoryItem) -> list[str]:
         missing.append("Zustand am Posten nicht eingetragen")
     if not (listing.title or "").strip() or not (listing.body or "").strip():
         missing.append("Titel oder Text fehlt")
-    elif len(with_image_note(listing.body, item, listing.platform)) > KA_BODY_MAX:
-        missing.append(f"Text ist länger als {KA_BODY_MAX} Zeichen")
+    else:
+        missing += filter(None, (text_problem(listing.body, sales_mode), length_problem(listing, item)))
     if not listing.current_price or listing.current_price <= 0:
         missing.append("Preis fehlt")
     return missing
 
 
-def build_handover(listing: Listing, item: InventoryItem) -> Handover:
+def build_handover(
+    listing: Listing, item: InventoryItem, sales_mode: SalesMode = SalesMode.PRIVATE
+) -> Handover:
     """Formularwerte zum Entwurf. Ohne Titel, Text oder Preis gibt es kein Paket."""
     if listing.platform != ListingPlatform.KLEINANZEIGEN.value:
         raise ListingPrepareError("Ein Übergabepaket gibt es nur für Kleinanzeigen")
@@ -123,7 +128,7 @@ def build_handover(listing: Listing, item: InventoryItem) -> Handover:
         category=KA_LEGO_CATEGORY if is_lego else (listing.platform_category or None),
         photo_count=len(photos_for_listing(item, listing.platform)),
         create_url=CREATE_URL,
-        missing=missing_parts(listing, item),
+        missing=missing_parts(listing, item, sales_mode),
     )
 
 

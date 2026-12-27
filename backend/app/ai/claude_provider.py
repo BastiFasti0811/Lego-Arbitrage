@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from app.ai.schemas import ItemDraft, ListingText
 from app.config import settings
+from app.services.sales_mode import SalesMode
 
 logger = structlog.get_logger()
 
@@ -36,12 +37,20 @@ _ANALYZE_SYSTEM = (
     "confidence auf 'low'. Preise in Euro fuer den deutschen Gebrauchtmarkt."
 )
 
-_LISTING_SYSTEM = (
-    "Du schreibst deutsche Kleinanzeigen-/eBay-Texte fuer Privatverkaeufe: ehrlich, "
-    "konkret, ohne Marketing-Floskeln. Titel maximal 65 Zeichen (eBay 80), "
-    "Beschreibung 3-6 kurze Saetze, am Ende 'Versand moeglich.' wenn plausibel. "
-    "Keine Emojis."
-)
+_SELLER = {
+    SalesMode.PRIVATE: "Privatverkaeufe",
+    SalesMode.COMMERCIAL: "einen gewerblichen Anbieter",
+}
+
+
+def _listing_system(sales_mode: SalesMode) -> str:
+    return (
+        f"Du schreibst deutsche Kleinanzeigen-/eBay-Texte fuer {_SELLER[sales_mode]}: ehrlich, "
+        "konkret, ohne Marketing-Floskeln. Titel maximal 65 Zeichen (eBay 80), "
+        "Beschreibung 3-6 kurze Saetze, am Ende 'Versand moeglich.' wenn plausibel. "
+        "Keine Emojis. Schreibe nichts zu Privatverkauf, Gewerbe, Garantie, Gewaehrleistung, "
+        "Ruecknahme, Widerruf oder Impressum: diese Angaben ergaenzt die App."
+    )
 
 
 class AIProviderError(Exception):
@@ -122,6 +131,7 @@ class ClaudeProvider:
         price: float,
         price_type: str,
         quantity: int = 1,
+        sales_mode: SalesMode = SalesMode.PRIVATE,
     ) -> ListingText:
         price_suffix = " VB" if price_type == "VB" else ""
         prompt = (
@@ -137,7 +147,7 @@ class ClaudeProvider:
             response = await self._client.messages.parse(
                 model=self._model,
                 max_tokens=_MAX_TOKENS,
-                system=_LISTING_SYSTEM,
+                system=_listing_system(sales_mode),
                 messages=[{"role": "user", "content": prompt}],
                 output_format=ListingText,
             )

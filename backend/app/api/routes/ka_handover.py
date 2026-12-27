@@ -18,6 +18,7 @@ from app.models.inventory import InventoryItem
 from app.models.listing import Listing
 from app.services.ka_handover import Handover, build_handover, build_zip, handover_filename
 from app.services.listing_prepare import ListingPrepareError
+from app.services.pricing_rules import load_rules
 
 logger = structlog.get_logger()
 # Gemountet unter /api/inventory.
@@ -44,8 +45,9 @@ async def _load(item_id: int, listing_id: int, session: AsyncSession) -> tuple[H
     if listing is None:
         raise HTTPException(status_code=404, detail="Listing nicht gefunden")
     item = (await session.execute(select(InventoryItem).where(InventoryItem.id == item_id))).scalar_one()
+    rules = await load_rules(session)
     try:
-        return build_handover(listing, item), item
+        return build_handover(listing, item, rules.sales_mode), item
     except ListingPrepareError as exc:
         raise HTTPException(status_code=400, detail=exc.detail) from exc
 

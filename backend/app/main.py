@@ -25,6 +25,7 @@ from app.api.routes import (
     remote_scan,
     scout,
     sets,
+    shipping,
     system,
     watchlist,
 )
@@ -163,6 +164,7 @@ app.include_router(listings.router, prefix="/api/inventory", tags=["Listings"])
 app.include_router(listings.overview_router, prefix="/api/listings", tags=["Listings"])
 app.include_router(ka_handover.router, prefix="/api/inventory", tags=["Listings"])
 app.include_router(settings_routes.router, prefix="/api/settings", tags=["Settings"])
+app.include_router(shipping.router, prefix="/api/shipping", tags=["Shipping"])
 app.include_router(system.router, prefix="/api/system", tags=["System"])
 app.include_router(remote_scan.router, prefix="/api/remote-scan", tags=["Remote Scan"])
 
