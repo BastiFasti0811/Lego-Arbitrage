@@ -129,7 +129,7 @@ _GAP = rf"{_GAP_STEP}{{0,60}}?"
 # Bewusst eng: Mit Verb ("ist ausgeschlossen") oder anderem Zusatz ("inkl. Versandkosten") bleibt es gesperrt.
 _DELIVERY = (
     r"\b(?:inkl|einschl|zzgl)\.?\s*(?:versand\s+(?:ins|nach)|auslandsversand|selbstabholung)\b"
-    r"(?![^.,;!?\n]*\b(?:ist|sind|wird|werden)\b)"
+    r"(?![^.,;!?\n]{0,60}\b(?:ist|sind|wird|werden)\b)"
 )
 _GAP_TO_EXCLUSION = rf"(?:(?!{_DELIVERY}){_GAP_STEP}){{0,60}}?"
 # Woerter, nach denen der Satz weitergeht, in jeder Schreibweise ("Gesetzliche", "ODER").
