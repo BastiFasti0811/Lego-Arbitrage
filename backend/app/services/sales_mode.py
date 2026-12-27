@@ -123,7 +123,15 @@ _EXCLUDABLE = (
     r"|r(?:ü|ue)cknahme|r(?:ü|ue)ckgabe|umtausch)"
 )
 # Bis zum Satzende. Ein Punkt ohne Leerzeichen danach und ein Einschub in Kommas zaehlen zum Satz.
-_GAP = r"(?:[^.,;!?\n]|\.(?!\s)|,[^.,;!?\n]*,){0,60}?"
+_GAP_STEP = r"(?:[^.,;!?\n]|\.(?!\s)|,[^.,;!?\n]*,)"
+_GAP = rf"{_GAP_STEP}{{0,60}}?"
+# "Garantie inkl. Versand ins Ausland ausgeschlossen" schliesst den Versand aus, nicht die Garantie.
+# Bewusst eng: Mit Verb ("ist ausgeschlossen") oder anderem Zusatz ("inkl. Versandkosten") bleibt es gesperrt.
+_DELIVERY = (
+    r"\b(?:inkl|einschl|zzgl)\.?\s*(?:versand\s+(?:ins|nach)|auslandsversand|selbstabholung)\b"
+    r"(?![^.,;!?\n]{0,60}\b(?:ist|sind|wird|werden)\b)"
+)
+_GAP_TO_EXCLUSION = rf"(?:(?!{_DELIVERY}){_GAP_STEP}){{0,60}}?"
 # Woerter, nach denen der Satz weitergeht, in jeder Schreibweise ("Gesetzliche", "ODER").
 _LINK = (
     r"(?:\w+(?:lich|ig)e[mnrs]?|(?:jed|weiter|ander|solch|irgendein|irgendwelch)e[mnrs]?"
@@ -144,8 +152,8 @@ _PRIVATE_HINT = re.compile(
             rf"\bausschlu(?:ss|ß){_GAP}{_EXCLUDABLE}",
             rf"\bausgeschlossen\s*(?:ist|sind|:){_GAP}{_EXCLUDABLE}",
             rf"{_EXCLUDABLE}s?ausschlu(?:ss|ß)",
-            rf"{_EXCLUDABLE}{_GAP}(?<!nicht )\b(?:ausgeschlossen|ausgenommen|entf(?:ä|ae)llt|entfallen)\b",
-            rf"{_EXCLUDABLE}{_GAP}\bnicht\s+(?:m(?:ö|oe)glich|gew(?:ä|ae)hrt|(?:ü|ue)bernommen|gegeben|angeboten)\b",
+            rf"{_EXCLUDABLE}{_GAP_TO_EXCLUSION}(?<!nicht )\b(?:ausgeschlossen|ausgenommen|entf(?:ä|ae)llt|entfallen)\b",
+            rf"{_EXCLUDABLE}{_GAP_TO_EXCLUSION}\bnicht\s+(?:m(?:ö|oe)glich|gew(?:ä|ae)hrt|(?:ü|ue)bernommen|gegeben|angeboten)\b",
             rf"\bschlie(?:ß|ss)e\w*\b{_GAP}{_EXCLUDABLE}{_GAP}\baus\b",
             rf"{_EXCLUDABLE}{_GAP}\bschlie(?:ß|ss)e\w*\b{_GAP}\baus\b",
         )
@@ -175,7 +183,8 @@ def _unwrapped(text: str) -> str:
     lines: list[str] = []
     previous, capitalized = "", False
     for line in map(str.strip, text.splitlines()):
-        continues = line.startswith(("ist ", "sind ", "wird ", "werden ")) or (capitalized and line[:1].islower())
+        starts_with_verb = line.lower().startswith(("ist ", "sind ", "wird ", "werden "))
+        continues = starts_with_verb or (capitalized and line[:1].islower())
         if previous and line and (continues or _OPEN_END.search(previous)):
             lines[-1] += f" {line}"
         else:
