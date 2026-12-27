@@ -206,6 +206,8 @@ def test_round_trip_keeps_everything_around_a_replaced_sentence(sentence):
         "Verkauf unter Ausschluss jeglicher\nGewährleistung.",
         "Garantie und\nRücknahme sind\nausgeschlossen.",
         "Ausgeschlossen sind\nGarantie und Rücknahme.",
+        "DIE GEWÄHRLEISTUNG\nIST AUSGESCHLOSSEN",
+        "GARANTIE UND RÜCKNAHME\nSIND AUSGESCHLOSSEN",
         # Abkuerzung im Satz
         "Ausschluss jegl. Gewährleistung",
         "Ausschluss jegl.\nGewährleistung",
@@ -214,6 +216,13 @@ def test_round_trip_keeps_everything_around_a_replaced_sentence(sentence):
         "Rücknahme z. B. bei Nichtgefallen ausgeschlossen.",
         "Garantie, Rücknahme usw. ausgeschlossen.",
         "Keine Gewährl.",
+        # "inkl." gehoert zum Ausschluss (#93)
+        "Gewährleistung inkl. gesetzlicher Ansprüche ausgeschlossen.",
+        "Gewährleistung inkl.\nAnsprüche aus Mängeln ausgeschlossen",
+        "Rücknahme inkl. Versandkosten ausgeschlossen.",
+        "Garantie inkl. Versand ins Ausland ist ausgeschlossen.",
+        "Garantie ausgeschlossen inkl. Versand ins Ausland",
+        "Garantie inkl. Versand ins Ausland und Rücknahme ausgeschlossen",
     ],
 )
 def test_commercial_text_with_an_exclusion_is_blocked(phrase):
@@ -255,6 +264,9 @@ def test_commercial_text_with_an_exclusion_is_blocked(phrase):
         "Garantie ca. 12 Monate. Auslandsversand ausgeschlossen.",
         "Garantie, Rechnung usw. Versand ins Ausland ausgeschlossen.",
         "neu ohne karton inkl. Garantie",
+        "Garantie inkl.\nVersand ins Ausland ausgeschlossen",
+        "Garantie bis 2028 lt. Rechnung inkl. Selbstabholung ausgeschlossen",
+        "GARANTIE INKL.\nVERSAND INS AUSLAND NICHT MÖGLICH",
         "Angaben ohne Gewähr.",
     ],
 )
