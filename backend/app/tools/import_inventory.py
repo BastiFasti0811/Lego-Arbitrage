@@ -44,6 +44,7 @@ from app.models.listing import OPEN_LISTING_STATUSES, Listing, ListingPlatform, 
 from app.models.offer import OfferCondition
 from app.security.link_url import check_link_url
 from app.services.listing_rules import default_price_type
+from app.services.pricing_rules import DEFAULT_RULES
 
 logger = structlog.get_logger()
 
@@ -277,8 +278,8 @@ def _draft_listing(item_id: int, listing: ManifestListing) -> Listing:
         body=listing.body,
         platform_category=listing.platform_category,
         current_price=listing.price,
-        check_interval_days=14,
-        price_drop_percent=10.0,
+        check_interval_days=DEFAULT_RULES.first_drop_days,
+        price_drop_percent=DEFAULT_RULES.drop_percent,
     )
 
 

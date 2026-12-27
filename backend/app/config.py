@@ -61,6 +61,10 @@ class Settings(BaseSettings):
     # Ablauf und Einrichtung: docs/ebay.md. Ohne Client-ID, Secret und
     # Refresh-Token ist die Anbindung aus; die App zeigt dann keinen Knopf.
     ebay_environment: str = Field(default="sandbox", pattern=r"^(sandbox|production)$")
+    # Schreib-Schalter, unabhaengig von der Umgebung: Solange er an ist, baut und
+    # loggt die App nur die Daten. Auch ausgeschaltet geht ein Schreibzugriff nur
+    # mit Bestaetigung je Aktion raus (`EbayClient.guard_write`).
+    ebay_dry_run: bool = True
     ebay_client_id: str | None = None
     ebay_client_secret: str | None = None
     # RuName ("eBay Redirect URL name") aus dem Developer-Portal, kein Secret.
@@ -78,11 +82,13 @@ class Settings(BaseSettings):
     ebay_payment_policy_id: str | None = None
     ebay_return_policy_id: str | None = None
     ebay_policy_name: str = "Lego-Arbitrage"
-    # Versand in der angelegten Versand-Richtlinie (DHL Paket, Inland).
+    # Was der Kaeufer laut angelegter Versand-Richtlinie zahlt (DHL Paket, Inland).
+    # Was der Versand kostet, rechnet app/services/shipping.py aus der Preistabelle.
     ebay_shipping_cost: float = 6.99
     # eBay-Kategorie "LEGO Komplettsets & Packs" (gleiche ID auf .de und .com).
     ebay_lego_category_id: str = "19006"
-    # Verkaufsabgleich: wie weit getOrders beim ersten Lauf zurueckschaut.
+    # Verkaufsabgleich: wie weit getOrders beim ersten Lauf zurueckschaut und
+    # wie lange beendete Angebote noch auf spaete Bestellungen geprueft werden.
     ebay_order_lookback_days: int = 30
 
     # ── Market Analysis ──────────────────────────────────
@@ -103,6 +109,8 @@ class Settings(BaseSettings):
     price_divergence_warning: float = 0.20  # 20%
 
     # ── eBay Fee Structure (Germany, 2026) ───────────────
+    # Nur fuer Deal-Bewertung und realisierten Gewinn. Die Kosten-Untergrenze
+    # nimmt die Gebuehren des Verkaufsmodus (app/services/sales_mode.py).
     ebay_provision_rate: float = 0.129  # 12.9%
     ebay_provision_fixed: float = 0.35  # €
     ebay_payment_rate: float = 0.019  # 1.9%

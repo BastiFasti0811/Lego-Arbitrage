@@ -203,6 +203,18 @@ async def _collect_prices(item, uvp: float | None) -> tuple[list, list[SourcePro
     return prices, probes
 
 
+def _record_sold_sample(item, prices: list, now: datetime) -> None:
+    """Verkaufspreise fuer den Startpreis merken (#48).
+
+    EBAY_ACTIVE und Haendlerpreise sind keine Verkaeufe. Liefert eBay nichts,
+    bleibt die alte Stichprobe stehen und altert ueber `sold_checked_at` heraus."""
+    for price in prices:
+        if price.source == PriceSource.EBAY_SOLD.value and price.sold_count and not price.mixed_conditions:
+            item.sold_median_price = round(price.median_price or price.price_eur, 2)
+            item.sold_sample_size = price.sold_count
+            item.sold_checked_at = now
+
+
 def _has_rejected_price(probes: list[SourceProbe]) -> bool:
     """Ob eine Quelle eine Zahl lieferte, die es nicht in den Konsens schaffte.
 
@@ -293,6 +305,7 @@ async def _update_valuations_async(run_id: int | None = None) -> dict:
                 probes: list[SourceProbe] = []
                 try:
                     prices, probes = await _collect_prices(item, uvp_by_set.get(item.set_number))
+                    _record_sold_sample(item, prices, datetime.now(UTC))
                     consensus = calculate_consensus(prices)
                     outcome, reason = _resolve_skip_reason(consensus, probes)
                     market_price, basis = consensus.consensus_price, PriceBasis.CONSENSUS

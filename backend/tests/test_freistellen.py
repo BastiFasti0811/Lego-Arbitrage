@@ -174,11 +174,60 @@ def test_same_stem_different_suffix_gets_unique_names(tmp_path: Path):
     assert manifest["items"][0]["photos"] == ["a_jpg_weiss.jpg", "a_png_weiss.jpg", "a.jpg", "a.png"]
 
 
-def test_remaining_output_clash_aborts_before_writing(tmp_path: Path):
-    # Pathologisch: a.jpg + a.png -> a_jpg_frei.png, und a_jpg.png -> ebenfalls a_jpg_frei.png.
-    for name in ("a.jpg", "a_jpg.png"):
-        shutil.copy(REAL_PHOTO, tmp_path / name)
+def test_stem_ending_in_suffix_does_not_clash_with_namesakes(tmp_path: Path):
+    # a.jpg (neben a.png) -> a_jpg_frei.png; a_jpg.png darf nicht denselben Namen bekommen.
+    shutil.copy(REAL_PHOTO, tmp_path / "a.jpg")
+    for name in ("a.png", "a_jpg.png"):
+        Image.open(REAL_PHOTO).save(tmp_path / name)
+
+    result = freistellen.run(tmp_path, center_mask)
+
+    assert sorted(result.done) == ["a.jpg", "a.png", "a_jpg.png"]
+    assert sorted(p.name for p in tmp_path.glob("*_frei.png")) == [
+        "a_jpg_frei.png",
+        "a_jpg_png_frei.png",
+        "a_png_frei.png",
+    ]
+
+
+@pytest.mark.parametrize("deleted", [["a.png"], ["a.jpg"], ["a.jpg", "a.png"]])
+@pytest.mark.parametrize("late", ["a_jpg.png", "a_png.jpg", "a_JPG.png"])
+def test_old_copy_of_deleted_namesake_does_not_count_as_done(tmp_path: Path, deleted: list[str], late: str):
+    # Ticket #58: a_jpg_frei.png stammt von a.jpg, nicht vom spaeter dazugelegten a_jpg.png.
+    shutil.copy(REAL_PHOTO, tmp_path / "a.jpg")
     Image.open(REAL_PHOTO).save(tmp_path / "a.png")
+    if late == "a_JPG.png":
+        (tmp_path / "a.jpg").rename(tmp_path / "a.JPG")
+        deleted = [name.replace(".jpg", ".JPG") for name in deleted]
+    freistellen.run(tmp_path, center_mask)
+    for name in deleted:
+        (tmp_path / name).unlink()
+    Image.new("RGB", (300, 200), (200, 30, 30)).save(tmp_path / late)
+    before = {p.name: _digest(p) for p in tmp_path.iterdir()}
+
+    result = freistellen.run(tmp_path, center_mask, names=[late])
+
+    assert result.done == [late] and result.already == []
+    cut_path, white_path = freistellen.output_paths(tmp_path / late)
+    assert cut_path.name not in before and white_path.name not in before
+    assert Image.open(cut_path).size == (300, 200)
+    # Originale und alte Kopien bleiben, wie sie waren.
+    assert {name: _digest(tmp_path / name) for name in before} == before
+
+    # Das Manifest bekommt die eigene weisse Fassung, nicht die alte des Namensvetters.
+    manifest = {"items": [{"key": "E01", "item_type": "LEGO", "photos": [late]}]}
+    freistellen.add_to_manifest(manifest, tmp_path, all_items=False, skip=set())
+    assert manifest["items"][0]["photos"] == [white_path.name, late]
+    assert freistellen.run(tmp_path, center_mask, names=[late]).already == [late]
+
+
+def test_remaining_output_clash_aborts_before_writing(monkeypatch, tmp_path: Path):
+    # Sicherheitsnetz: Die Namensregel ist eindeutig, deshalb hier kuenstlich gleiche Ausgabenamen.
+    for name in ("a.jpg", "b.jpg"):
+        shutil.copy(REAL_PHOTO, tmp_path / name)
+    monkeypatch.setattr(
+        freistellen, "output_paths", lambda photo: (photo.with_name("x_frei.png"), photo.with_name("x_weiss.jpg"))
+    )
     before = sorted(p.name for p in tmp_path.iterdir())
 
     with pytest.raises(ValueError, match="Gleiche Ausgabenamen"):
@@ -227,6 +276,20 @@ def test_main_aborts_before_loading_model_when_ram_is_short(monkeypatch, tmp_pat
         freistellen.main()
     assert exit_info.value.code == 3
     assert "Zu wenig freier Arbeitsspeicher" in capsys.readouterr().err
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a.jpg"]
+
+
+@pytest.mark.parametrize("extra", [[], ["--ohne-ram-pruefung"]])
+def test_main_rejects_blocked_model_before_ram_check(monkeypatch, tmp_path: Path, capsys, extra: list[str]):
+    shutil.copy(REAL_PHOTO, tmp_path / "a.jpg")
+    monkeypatch.setattr(freistellen, "available_memory", lambda: 1024**3)
+    monkeypatch.setattr("sys.argv", ["freistellen", str(tmp_path), "--modell", "bria-rmbg", *extra])
+    with pytest.raises(SystemExit) as exit_info:
+        freistellen.main()
+    assert exit_info.value.code == 2
+    err = capsys.readouterr().err
+    assert "bria-rmbg ist nicht freigegeben" in err
+    assert "Arbeitsspeicher" not in err
     assert sorted(p.name for p in tmp_path.iterdir()) == ["a.jpg"]
 
 

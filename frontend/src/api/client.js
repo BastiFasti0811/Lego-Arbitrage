@@ -16,6 +16,18 @@ const FIELD_LABELS = {
   sell_platform: "Verkaufsplattform",
   condition: "Zustand",
   storage_location: "Lagerort",
+  length_cm: "Länge",
+  width_cm: "Breite",
+  height_cm: "Höhe",
+  weight_kg: "Gewicht",
+  name: "Klasse",
+  price_eur: "Preis",
+  max_weight_kg: "Höchstgewicht",
+  liability_eur: "Haftung",
+  valid_from: "Gültig ab",
+  valid_to: "Gültig bis",
+  source_url: "Quelle",
+  checked_on: "Stand",
 };
 
 // detail ist meistens ein String, beim 409 auf /valuation/run ein Objekt
@@ -241,20 +253,31 @@ export const api = {
     request(`/inventory/${itemId}/listings/${listingId}/activate`, { method: "POST", body: JSON.stringify(data) }),
   refreshListingText: (itemId, listingId) =>
     request(`/inventory/${itemId}/listings/${listingId}/refresh-text`, { method: "POST" }),
-  updateListing: (itemId, listingId, data) =>
-    request(`/inventory/${itemId}/listings/${listingId}`, { method: "PATCH", body: JSON.stringify(data) }),
-  endListing: (itemId, listingId) => request(`/inventory/${itemId}/listings/${listingId}/end`, { method: "POST" }),
+  // confirmEbay: Sebastian hat den Schreibzugriff auf eBay im Dialog bestätigt (#49).
+  updateListing: (itemId, listingId, data, confirmEbay = false) =>
+    request(`/inventory/${itemId}/listings/${listingId}?confirm_ebay=${confirmEbay}`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    }),
+  endListing: (itemId, listingId, confirmEbay = false) =>
+    request(`/inventory/${itemId}/listings/${listingId}/end?confirm_ebay=${confirmEbay}`, { method: "POST" }),
   deleteListing: (itemId, listingId) => request(`/inventory/${itemId}/listings/${listingId}`, { method: "DELETE" }),
   // Uebergabepaket fuer Kleinanzeigen (ADR 0002): die App bereitet vor, eingestellt wird von Hand.
   getHandover: (itemId, listingId) => request(`/inventory/${itemId}/listings/${listingId}/handover`),
   handoverZipUrl: (itemId, listingId) => `${BASE}/inventory/${itemId}/listings/${listingId}/handover.zip`,
   // eBay Sell API (Nachtrag ADR 0002): Status ohne Secrets, Einstellen auf Klick
   ebayStatus: () => request("/listings/ebay/status"),
-  publishOnEbay: (itemId, listingId) => request(`/inventory/${itemId}/listings/${listingId}/ebay/publish`, { method: "POST" }),
+  publishOnEbay: (itemId, listingId, confirmEbay = false) =>
+    request(`/inventory/${itemId}/listings/${listingId}/ebay/publish?confirm_ebay=${confirmEbay}`, { method: "POST" }),
+  sendEbayTracking: (itemId, listingId, data, confirmEbay = false) =>
+    request(`/inventory/${itemId}/listings/${listingId}/ebay/tracking?confirm_ebay=${confirmEbay}`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
   // Tages-Check (PR 3): faellige Anpassungen und die drei Antworten auf einen Vorschlag.
   dueAdjustments: () => request("/listings/due"),
-  acceptSuggestion: (itemId, listingId) =>
-    request(`/inventory/${itemId}/listings/${listingId}/suggestion/accept`, { method: "POST" }),
+  acceptSuggestion: (itemId, listingId, confirmEbay = false) =>
+    request(`/inventory/${itemId}/listings/${listingId}/suggestion/accept?confirm_ebay=${confirmEbay}`, { method: "POST" }),
   snoozeSuggestion: (itemId, listingId) =>
     request(`/inventory/${itemId}/listings/${listingId}/suggestion/snooze`, { method: "POST" }),
   dismissSuggestion: (itemId, listingId) =>
@@ -268,9 +291,20 @@ export const api = {
   lookupInventory: (setNumber) =>
     request(`/inventory/lookup?set_number=${encodeURIComponent(setNumber)}`),
 
+  // Versandvergleich (#52, docs/versand.md)
+  shippingTariffs: () => request("/shipping/tariffs"),
+  saveShippingTariffs: (tariffs) => request("/shipping/tariffs", { method: "PUT", body: JSON.stringify({ tariffs }) }),
+  resetShippingTariffs: () => request("/shipping/tariffs", { method: "DELETE" }),
+  shippingExamples: () => request("/shipping/examples"),
+  compareShipping: (parcel) => request(`/shipping/compare?${new URLSearchParams(parcel)}`),
+  itemShipping: (itemId, value) => request(`/shipping/items/${itemId}${value > 0 ? `?value_eur=${value}` : ""}`),
+  saveItemParcel: (itemId, parcel) =>
+    request(`/shipping/items/${itemId}/parcel`, { method: "PUT", body: JSON.stringify(parcel) }),
+
   // Settings
   listSettings: (category) => request(`/settings/${category ? `?category=${category}` : ""}`),
   updateSettings: (updates) => request("/settings/", { method: "PUT", body: JSON.stringify(updates) }),
+  salesModes: () => request("/settings/sales-modes"),
   testTelegram: () => request("/settings/test-telegram", { method: "POST" }),
 
   // Watchlist

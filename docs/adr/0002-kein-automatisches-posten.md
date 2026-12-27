@@ -44,3 +44,15 @@ Sebastian hat am 22.12.2026 entschieden: Die App bereitet nur vor, veröffentlic
 - **Verkauf auf eBay:** Offene Kleinanzeigen-Anzeigen bleiben eine Checkliste zum Löschen von Hand.
 
 Umsetzung: `app/services/ka_handover.py`, `app/services/listing_photos.py`, `app/api/routes/ka_handover.py`. Entfernt: Service, Routen und CLI des Einstell-Agenten, die Einstellung `ka_autopost_without_approval`, der Skill `kleinanzeigen-einstellen` und `playwright`. Die Tabelle `listing_posting_jobs` wurde erst stillgelegt und eine Auslieferung später gelöscht (expand/contract, [deploy.md](../deploy.md#deploy)).
+
+## Nachtrag 2026-12-26: Preise auf eBay automatisch senken
+
+Der Delta-Prompt vom 22.12.2026 (#48) sieht eine Preisautomatik vor. Bisher brauchte jeder Schreibzugriff auf eBay eine Bestätigung je Aktion; für Preissenkungen kann ein Schalter sie ersetzen.
+
+- **Ab Werk aus:** Einstellung `auto_pricing`. Sie wirkt erst, wenn Sebastian 20 Senkungsvorschläge einzeln übernommen hat.
+- **Nur Preissenkungen nach Regel** (21 Tage, 5 %, einmal pro Woche, nie unter der Kosten-Untergrenze) und nur bei Angeboten, die über die Sell API laufen. Einstellen und Beenden brauchen weiter die Bestätigung je Aktion.
+- **`EBAY_DRY_RUN` geht vor:** Im Testmodus bleibt es beim Vorschlag, ebenso wenn eBay ablehnt.
+- **Klicks gehen vor:** Direkt vor jedem eBay-Aufruf sperrt der Lauf Posten und Listing, lädt sie neu und prüft die Regel noch einmal. Passt der Vorschlag nicht mehr, entfällt die Senkung.
+- **Kleinanzeigen bleibt Handarbeit.**
+
+Umsetzung: `app/services/auto_pricing.py`, aufgerufen vom Tages-Check.

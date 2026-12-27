@@ -27,6 +27,8 @@ from app.models.inventory import InventoryItem, InventoryItemType, InventoryStat
 from app.models.listing import OPEN_LISTING_STATUSES, ListingPlatform, ListingStatus
 from app.services.ka_handover import missing_parts
 from app.services.listing_prepare import draft_price
+from app.services.pricing_rules import DEFAULT_RULES, PricingRules, load_rules
+from app.services.sales_mode import SalesMode
 
 CANDIDATE_COUNT = 3
 _RUNNING = (ListingStatus.ACTIVE.value, ListingStatus.PAUSED.value)
@@ -73,7 +75,9 @@ class Candidate:
     storage_location: str | None
 
 
-def pick_candidates(items, limit: int = CANDIDATE_COUNT) -> list[Candidate]:
+def pick_candidates(
+    items, limit: int = CANDIDATE_COUNT, rules: PricingRules = DEFAULT_RULES
+) -> list[Candidate]:
     """Hoechster Preisvorschlag zuerst: bei gleicher Arbeit bringt der teurere
     Posten mehr (dieselbe Regel wie das Montags-Paket). Ohne Preisvorschlag
     kein Kandidat, "Inserat vorbereiten" braeuchte sonst einen Preis von Hand."""
@@ -81,7 +85,7 @@ def pick_candidates(items, limit: int = CANDIDATE_COUNT) -> list[Candidate]:
     for item in items:
         if not is_candidate(item):
             continue
-        price = draft_price(item, None, None)
+        price = draft_price(item, None, None, rules)
         if price is not None and price > 0:
             priced.append((price, item))
     priced.sort(key=lambda pair: (-pair[0], pair[1].id))
@@ -109,7 +113,7 @@ class PostingTask:
     missing: list[str]  # leer = einstellbereit
 
 
-def posting_tasks(items) -> list[PostingTask]:
+def posting_tasks(items, sales_mode: SalesMode = SalesMode.PRIVATE) -> list[PostingTask]:
     """Einstellbereite zuerst, darin der hoechste Preis."""
     tasks = [
         PostingTask(
@@ -117,7 +121,7 @@ def posting_tasks(items) -> list[PostingTask]:
             item_id=item.id,
             title=listing.title or item.set_name,
             price=listing.current_price,
-            missing=missing_parts(listing, item),
+            missing=missing_parts(listing, item, sales_mode),
         )
         for item in items
         if item.status == InventoryStatus.HOLDING.value and not is_running(item)
@@ -136,15 +140,15 @@ class SalesCockpit:
     candidates: list[Candidate]
 
 
-def build_cockpit(items) -> SalesCockpit:
+def build_cockpit(items, rules: PricingRules = DEFAULT_RULES) -> SalesCockpit:
     holding = [item for item in items if item.status == InventoryStatus.HOLDING.value]
     lego = [item for item in holding if item.item_type == InventoryItemType.LEGO.value]
     return SalesCockpit(
         lego_holding=len(lego),
         lego_without_photo=sum(1 for item in lego if not has_photo(item)),
         drafts_ready=sum(1 for item in holding if is_ready_to_post(item)),
-        posting_tasks=posting_tasks(holding),
-        candidates=pick_candidates(holding),
+        posting_tasks=posting_tasks(holding, rules.sales_mode),
+        candidates=pick_candidates(holding, rules=rules),
     )
 
 
@@ -155,4 +159,4 @@ async def load_cockpit(session: AsyncSession) -> SalesCockpit:
     items = (
         await session.execute(select(InventoryItem).where(InventoryItem.status == InventoryStatus.HOLDING.value))
     ).scalars().all()
-    return build_cockpit(list(items))
+    return build_cockpit(list(items), await load_rules(session))
