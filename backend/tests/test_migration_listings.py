@@ -41,6 +41,7 @@ CREATE TABLE app_settings (
 # Spaetere Migrationen, die `listings` erweitern; laufen im Fixture nach PR 1.
 LATER_LISTING_MIGRATIONS = [
     Path(__file__).resolve().parents[1] / "alembic" / "versions" / "b7d2e9f4a1c6_listing_ebay_ids.py",
+    Path(__file__).resolve().parents[1] / "alembic" / "versions" / "e7a1c4f9b260_preisregeln.py",
 ]
 
 

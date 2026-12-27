@@ -73,6 +73,12 @@ class InventoryItem(Base):
     location_slot: Mapped[str | None] = mapped_column(String(SLOT_MAX_LENGTH))
     # Frueherer Freitext-Lagerort, nur noch Hinweis, solange keine Kiste eingetragen ist.
     storage_location: Mapped[str | None] = mapped_column(String(200))
+    # Fertiges Paket je Stueck, von Hand gemessen; alle vier gesetzt oder keines.
+    # Leer heisst: Masse aus dem Katalog (app.services.shipping).
+    package_length_cm: Mapped[float | None] = mapped_column(Float)
+    package_width_cm: Mapped[float | None] = mapped_column(Float)
+    package_height_cm: Mapped[float | None] = mapped_column(Float)
+    package_weight_kg: Mapped[float | None] = mapped_column(Float)
 
     # Current valuation (auto-updated by Celery)
     current_market_price: Mapped[float | None] = mapped_column(Float)
@@ -81,6 +87,11 @@ class InventoryItem(Base):
     # gruen) oder "BRICKMERGE_ONLY" (nur BrickMerge, gelb). NULL bei Werten aus
     # Zeiten davor oder aus dem Deal-Checker-Snapshot.
     market_price_basis: Mapped[str | None] = mapped_column(String(20))
+    # Erzielte eBay-Verkaufspreise: Median, Zahl der Verkaeufe, Abrufzeit. Nur sie
+    # tragen einen Startpreis (#48); Angebots- und Haendlerpreise stehen hier nie.
+    sold_median_price: Mapped[float | None] = mapped_column(Float)
+    sold_sample_size: Mapped[int | None] = mapped_column(Integer)
+    sold_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     unrealized_profit: Mapped[float | None] = mapped_column(Float)
     unrealized_roi_percent: Mapped[float | None] = mapped_column(Float)
 

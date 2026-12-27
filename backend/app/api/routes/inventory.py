@@ -61,6 +61,7 @@ from app.services.catalog import (
     CatalogRateLimitedError,
     get_catalog,
 )
+from app.services.ebay_listing import is_api_listing
 from app.services.goal_progress import lego_listing_counts
 from app.services.official_image import fetch_official_image, sync_image_note
 from app.services.picking import request_pick
@@ -266,6 +267,11 @@ class InventoryResponse(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class SoldItemResponse(InventoryResponse):
+    # Per eBay-API verkauft: Listing, ueber das die App die Sendungsnummer meldet.
+    ebay_tracking_listing_id: int | None = None
 
 
 class PortfolioSummary(BaseModel):
@@ -804,6 +810,12 @@ async def update_inventory_item(
     item = await _get_item(item_id, session)
     if item.item_type == InventoryItemType.LEGO.value and "product_group" in data.model_fields_set:
         raise HTTPException(status_code=400, detail="Warengruppe ist bei Lego-Artikeln fest 'Lego'")
+    if "quantity" in data.model_fields_set and data.quantity != item.quantity and _has_live_ebay_offer(item):
+        # eBay verkauft weiter die eingestellte Menge; der Abgleich haelt den Posten sonst zu frueh
+        # fuer ausverkauft und schliesst das Listing, spaetere Bestellungen gingen verloren (#71).
+        raise HTTPException(
+            status_code=409, detail="Läuft auf eBay — erst das eBay-Angebot beenden, dann die Menge ändern"
+        )
     for key, value in data.model_dump(exclude_unset=True).items():
         setattr(item, key, value)
     if item.sku is None:  # angelegt, waehrend beim Deploy noch der alte Code lief
@@ -961,6 +973,9 @@ async def revalue_inventory_item(item_id: int, session: AsyncSession = Depends(g
     item.current_market_price = round(median, 2)
     item.market_price_updated_at = datetime.now(UTC)
     item.market_price_basis = PriceBasis.EBAY_SOLD
+    item.sold_median_price = item.current_market_price
+    item.sold_sample_size = price.sold_count
+    item.sold_checked_at = item.market_price_updated_at
     _recalculate_unrealized_metrics(item)
     await session.commit()
     await session.refresh(item)
@@ -1091,10 +1106,17 @@ async def split_inventory_item(item_id: int, data: SplitRequest, session: AsyncS
         location_box=item.location_box,
         location_slot=item.location_slot,
         storage_location=item.storage_location,
+        package_length_cm=item.package_length_cm,
+        package_width_cm=item.package_width_cm,
+        package_height_cm=item.package_height_cm,
+        package_weight_kg=item.package_weight_kg,
         status=item.status,
         current_market_price=item.current_market_price,
         market_price_updated_at=item.market_price_updated_at,
         market_price_basis=item.market_price_basis,
+        sold_median_price=item.sold_median_price,
+        sold_sample_size=item.sold_sample_size,
+        sold_checked_at=item.sold_checked_at,
         sell_signal_active=False,
         sell_signal_reason=None,
         sell_price=None,
@@ -1179,14 +1201,28 @@ async def portfolio_summary(session: AsyncSession = Depends(get_session)):
     )
 
 
-@router.get("/history", response_model=list[InventoryResponse])
+def _ebay_tracking_listing_id(item: InventoryItem) -> int | None:
+    """Das juengste API-Angebot, wenn der Posten auf eBay verkauft ist. Auch ein
+    beendetes: Taucht die Bestellung erst danach auf, traegt Sebastian den Verkauf von Hand ein."""
+    if (item.sell_platform or "").strip().casefold() != "ebay":
+        return None
+    closed = (ListingStatus.SOLD.value, ListingStatus.ENDED.value)
+    return max((x.id for x in item.listings if x.status in closed and is_api_listing(x)), default=None)
+
+
+@router.get("/history", response_model=list[SoldItemResponse])
 async def inventory_history(session: AsyncSession = Depends(get_session)):
     result = await session.execute(
         select(InventoryItem)
         .where(InventoryItem.status == InventoryStatus.SOLD.value)
         .order_by(InventoryItem.sell_date.desc())
     )
-    return [_to_response(item) for item in result.scalars().all()]
+    return [
+        SoldItemResponse(
+            **_to_response(item).model_dump(), ebay_tracking_listing_id=_ebay_tracking_listing_id(item)
+        )
+        for item in result.scalars().all()
+    ]
 
 
 async def _find_matching_analysis(

@@ -2,7 +2,11 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { copyListingText, downloadPhotos, isOfficialPhoto, photosForListing, PLATFORM_LABELS, platformCreateUrl } from "../pages/listingPrep";
+import { confirmEbayWrite } from "../lib/ebayConfirm";
 import { formatEuro } from "../lib/euro";
+import { useItemShipping } from "../lib/shipping";
+import EbayTracking from "./EbayTracking";
+import ShippingPanel from "./ShippingPanel";
 import SuggestionActions from "./SuggestionActions";
 import { useToast } from "./toastContext";
 
@@ -39,7 +43,8 @@ function ActivateForm({ itemId, platform, onDone }) {
     onError: (err) => setError(err.message),
   });
 
-  const suggestedMin = price ? Math.round(Number(price) * 0.7 * 100) / 100 : null;
+  const { data: shipping } = useItemShipping(itemId, price);
+  const suggestedMin = shipping?.min_price?.[platform];
 
   return (
     <form
@@ -67,7 +72,7 @@ function ActivateForm({ itemId, platform, onDone }) {
           className="w-full bg-bg-primary border border-border rounded px-2 py-1 text-sm text-text-primary" />
       </label>
       <label className="text-xs text-text-secondary block">
-        Schmerzgrenze (€) — darunter schlaegt nichts vor
+        Schmerzgrenze (€), leer = Kosten-Untergrenze
         <input type="number" step="0.01" min="0.01" value={minPrice} onChange={(e) => setMinPrice(e.target.value)}
           placeholder={suggestedMin ? `Vorschlag: ${suggestedMin}` : ""}
           className="w-full bg-bg-primary border border-border rounded px-2 py-1 text-sm text-text-primary" />
@@ -184,27 +189,51 @@ function AutoPostPanel({ item, listing, onDone }) {
 
 function EbayApiPanel({ item, listing, onDone }) {
   const toast = useToast();
+  const queryClient = useQueryClient();
   const { data: status } = useQuery({ queryKey: ["ebay-status"], queryFn: api.ebayStatus, staleTime: 5 * 60 * 1000 });
   const publish = useMutation({
-    mutationFn: () => api.publishOnEbay(item.id, listing.id),
-    onSuccess: () => {
+    mutationFn: (confirmed) => api.publishOnEbay(item.id, listing.id, confirmed),
+    onSuccess: (result) => {
+      if (result.dry_run_payload) {
+        toast.info("Testmodus: Daten nur geloggt, nichts an eBay geschickt");
+        return;
+      }
       toast.success("Auf eBay eingestellt");
       onDone();
     },
-    onError: (err) => toast.error(err.message),
+    onError: (err) => {
+      toast.error(err.message);
+      queryClient.invalidateQueries({ queryKey: ["ebay-status"] });
+    },
   });
   if (!status?.configured) return null;
   const sandbox = status.environment !== "production";
+  const target = sandbox ? "In der eBay-Sandbox einstellen" : "Auf eBay einstellen";
+  const preview = publish.data?.dry_run_payload;
+  const handlePublish = () => {
+    // Ohne Dialog keine Bestätigung: Ist der Testmodus inzwischen aus und dieser Tab
+    // veraltet, lehnt das Backend ab, statt ungefragt einzustellen.
+    if (status.dry_run) publish.mutate(false);
+    else if (confirm(`${target}: „${listing.title}“ für ${formatEuro(listing.current_price)}?`)) publish.mutate(true);
+  };
   return (
     <div className="rounded-lg border border-border p-3 space-y-2">
       <p className="text-xs text-text-secondary">
         Über die eBay-API als Festpreisangebot einstellen: Titel, Text, Preis und Fotos aus diesem Entwurf.
-        {sandbox && " Sandbox — nichts geht live."}
+        {status.dry_run
+          ? " Testmodus: Die App baut die Daten und loggt sie, an eBay geht nichts."
+          : sandbox && " Sandbox — nichts geht live."}
       </p>
-      <button type="button" disabled={publish.isPending} onClick={() => publish.mutate()}
+      <button type="button" disabled={publish.isPending} onClick={handlePublish}
         className="text-xs px-3 py-1.5 rounded-lg font-bold bg-lego-yellow text-black hover:bg-lego-yellow/90 disabled:opacity-50">
-        {publish.isPending ? "eBay arbeitet …" : sandbox ? "In der eBay-Sandbox einstellen" : "Auf eBay einstellen"}
+        {status.dry_run ? "Testlauf: eBay-Daten erzeugen" : publish.isPending ? "eBay arbeitet …" : target}
       </button>
+      {preview && (
+        <details className="text-xs text-text-secondary">
+          <summary className="cursor-pointer select-none">Daten, die an eBay gehen würden</summary>
+          <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(preview, null, 2)}</pre>
+        </details>
+      )}
     </div>
   );
 }
@@ -272,13 +301,15 @@ function DraftPanel({ item, listing, onDone }) {
     savePrice.mutate(value);
   };
 
-  const suggestedMin = price ? Math.round(Number(price) * 0.7 * 100) / 100 : null;
+  const { data: shipping } = useItemShipping(item.id, price);
+  const suggestedMin = shipping?.min_price?.[listing.platform];
   const busy = activate.isPending || refreshText.isPending || discard.isPending;
 
   return (
     <div className="space-y-3">
       <div className="rounded-lg border border-lego-yellow/30 bg-lego-yellow/5 p-3 space-y-2">
         <p className="text-xs text-text-secondary">Entwurf · noch nicht eingestellt</p>
+        {listing.price_note && <p className="text-xs text-lego-yellow">Preisvorschlag: {listing.price_note}</p>}
         <p className="text-sm font-bold text-text-primary select-all">{listing.title || "— kein Titel —"}</p>
         <p className="text-xs text-text-secondary whitespace-pre-wrap select-all">{listing.body}</p>
         <div className="flex flex-wrap items-center gap-2">
@@ -394,10 +425,11 @@ function PreparePanel({ item, platform, onDone }) {
 }
 
 function OpenListing({ itemId, listing, onDone }) {
+  const toast = useToast();
   const [priceDraft, setPriceDraft] = useState("");
   const [error, setError] = useState(null);
   const patch = useMutation({
-    mutationFn: (data) => api.updateListing(itemId, listing.id, data),
+    mutationFn: (data) => api.updateListing(itemId, listing.id, data, listing.via_ebay_api),
     onSuccess: () => {
       setError(null);
       onDone();
@@ -405,13 +437,20 @@ function OpenListing({ itemId, listing, onDone }) {
     onError: (err) => setError(err.message),
   });
   const end = useMutation({
-    mutationFn: () => api.endListing(itemId, listing.id),
-    onSuccess: () => {
+    mutationFn: () => api.endListing(itemId, listing.id, listing.via_ebay_api),
+    onSuccess: (ended) => {
       setError(null);
+      // Beim Beenden eines eBay-Angebots gleicht die App dessen Bestellungen ab (#71).
+      if (ended.sync_message) toast.warning(ended.sync_message);
       onDone();
     },
     onError: (err) => setError(err.message),
   });
+  const changePrice = () => {
+    if (priceDraft && confirmEbayWrite(listing, `Preis auf eBay auf ${formatEuro(Number(priceDraft))} ändern?`)) {
+      patch.mutate({ current_price: Number(priceDraft) });
+    }
+  };
 
   return (
     <div className="space-y-2">
@@ -431,14 +470,14 @@ function OpenListing({ itemId, listing, onDone }) {
         <input type="number" step="0.01" placeholder="Neuer Preis" value={priceDraft}
           onChange={(e) => setPriceDraft(e.target.value)}
           className="w-28 bg-bg-primary border border-border rounded px-2 py-1 text-sm text-text-primary" />
-        <button onClick={() => priceDraft && patch.mutate({ current_price: Number(priceDraft) })}
+        <button onClick={changePrice}
           className="text-xs px-2 py-1 rounded bg-bg-hover text-text-primary border border-border">Preis aendern</button>
         <button onClick={() => patch.mutate({ status: listing.status === "PAUSED" ? "ACTIVE" : "PAUSED" })}
           className="text-xs px-2 py-1 rounded bg-bg-hover text-text-primary border border-border">
           {listing.status === "PAUSED" ? "Fortsetzen" : "Pausieren"}
         </button>
-        <button onClick={() => end.mutate()}
-          className="text-xs px-2 py-1 rounded bg-bg-hover text-no-go border border-border">Beendet/geloescht</button>
+        <button onClick={() => confirmEbayWrite(listing, "Angebot auf eBay beenden?") && end.mutate()} disabled={end.isPending}
+          className="text-xs px-2 py-1 rounded bg-bg-hover text-no-go border border-border disabled:opacity-50">Beendet/geloescht</button>
       </div>
       {listing.suggested_price != null && listing.status === "ACTIVE" && (
         <div className="rounded-lg border border-lego-yellow/40 bg-bg-primary p-2 space-y-2">
@@ -450,10 +489,16 @@ function OpenListing({ itemId, listing, onDone }) {
         </div>
       )}
       {error && <p className="text-xs text-no-go">{error}</p>}
+      {listing.via_ebay_api && <EbayTracking itemId={itemId} listingId={listing.id} />}
       {listing.price_changes.length > 0 && (
-        <p className="text-xs text-text-secondary">
-          {listing.price_changes.map((c) => `${formatDate(c.changed_at)}: ${Math.round(c.old_price)}→${Math.round(c.new_price)}€`).join(" · ")}
-        </p>
+        <ul className="text-xs text-text-secondary">
+          {listing.price_changes.map((c) => (
+            <li key={c.id}>
+              {formatDate(c.changed_at)}: {formatEuro(c.old_price)} → {formatEuro(c.new_price)}
+              {c.reason && ` · ${c.reason}`}
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
@@ -472,6 +517,8 @@ export default function ListingManager({ item, onClose, onChanged }) {
   };
 
   const history = listings.filter((x) => x.status === "ENDED" || x.status === "SOLD");
+  // `item` ist der Stand beim Oeffnen; findet erst das Beenden den eBay-Verkauf, steht er nur am Listing.
+  const sold = item.status === "SOLD" || listings.some((x) => x.status === "SOLD");
 
   return (
     <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" onClick={onClose}>
@@ -481,7 +528,7 @@ export default function ListingManager({ item, onClose, onChanged }) {
           <h3 className="font-bold text-text-primary">Listings — {item.set_name}</h3>
           <button onClick={onClose} className="text-text-secondary hover:text-text-primary">✕</button>
         </div>
-        {item.status === "SOLD" && (
+        {sold && (
           <p className="text-xs text-no-go mb-2">
             Artikel ist verkauft — offene Anzeigen unten mit „Beendet/geloescht" abraeumen!
           </p>
@@ -500,9 +547,9 @@ export default function ListingManager({ item, onClose, onChanged }) {
           return (
             <div key={platform} className="border-t border-border/50 py-3">
               <p className="text-sm font-bold text-text-primary mb-2">{PLATFORM_LABELS[platform]}</p>
-              {open && (!isDraft || item.status === "SOLD") ? (
+              {open && (!isDraft || sold) ? (
                 <OpenListing itemId={item.id} listing={open} onDone={refresh} />
-              ) : item.status !== "SOLD" ? (
+              ) : !sold ? (
                 isDraft ? (
                   <DraftPanel item={item} listing={open} onDone={refresh} />
                 ) : (
@@ -514,14 +561,20 @@ export default function ListingManager({ item, onClose, onChanged }) {
             </div>
           );
         })}
+        {item.status !== "SOLD" && (
+          <ShippingPanel item={item} value={listings.find((x) => x.current_price != null && x.status !== "ENDED")?.current_price} />
+        )}
         {history.length > 0 && (
           <div className="border-t border-border/50 pt-3 mt-1">
             <p className="text-xs font-bold text-text-secondary mb-1">Historie</p>
             {history.map((x) => (
-              <p key={x.id} className="text-xs text-text-secondary">
-                {PLATFORM_LABELS[x.platform]}: {formatDate(x.listed_at)} eingestellt
-                {x.current_price != null && ` fuer ${Math.round(x.current_price)}€`} · {STATUS_LABELS[x.status]}
-              </p>
+              <div key={x.id}>
+                <p className="text-xs text-text-secondary">
+                  {PLATFORM_LABELS[x.platform]}: {formatDate(x.listed_at)} eingestellt
+                  {x.current_price != null && ` fuer ${Math.round(x.current_price)}€`} · {STATUS_LABELS[x.status]}
+                </p>
+                {x.via_ebay_api && <EbayTracking itemId={item.id} listingId={x.id} />}
+              </div>
             ))}
           </div>
         )}

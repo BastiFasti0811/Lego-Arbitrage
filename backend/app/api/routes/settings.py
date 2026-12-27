@@ -5,18 +5,34 @@ whether each one is set and refuses to store one (#46).
 """
 
 import re
+from datetime import date
 
 import httpx
+import structlog
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AppSetting, get_session
 from app.models.heartbeat import TaskHeartbeat
+from app.models.listing import Listing, ListingStatus
+from app.models.listing_posting_job import OPEN_POSTING_STATUSES, ListingPostingJob
 from app.runtime_settings import ENV_ONLY_SETTINGS, env_secret, get_settings_map
+from app.services.listing_prepare import switch_drafts
+from app.services.pricing_rules import (
+    CONFIRMATIONS_REQUIRED,
+    DEFAULT_RULES,
+    LIMITS,
+    SETTING_AUTO_PRICING,
+    SETTING_PREFIX,
+    load_rules,
+    parse_rule,
+)
+from app.services.sales_mode import FEES, NOTES, SETTING_SALES_MODE, SalesMode, text_problem
 from app.tasks.celery_app import celery_app
 
+logger = structlog.get_logger()
 router = APIRouter()
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -170,6 +186,33 @@ DEFAULT_SETTINGS = [
         ),
         "value": "false",
     },
+    {
+        "key": SETTING_SALES_MODE,
+        "category": "sales",
+        "label": "Verkaufsmodus",
+        "description": "private oder commercial: Gebühren in der Untergrenze und Textbaustein der Anzeigen",
+        "value": SalesMode.PRIVATE.value,
+    },
+    {
+        "key": SETTING_AUTO_PRICING,
+        "category": "pricing",
+        "label": "Preise automatisch senken",
+        "description": (
+            "true = der Tages-Check senkt Preise von eBay-Angeboten, die über die App laufen, selbst. "
+            f"Wirkt erst nach {CONFIRMATIONS_REQUIRED} einzeln bestätigten Vorschlägen."
+        ),
+        "value": "false",
+    },
+    *(
+        {
+            "key": SETTING_PREFIX + name,
+            "category": "pricing",
+            "label": label,
+            "description": f"{low:g} bis {high:g}",
+            "value": f"{getattr(DEFAULT_RULES, name):g}",
+        }
+        for name, (low, high, label) in LIMITS.items()
+    ),
 ]
 DEFAULT_SETTINGS_BY_KEY = {setting["key"]: setting for setting in DEFAULT_SETTINGS}
 
@@ -215,7 +258,10 @@ async def list_settings(category: str | None = None, session: AsyncSession = Dep
 @router.put("/", response_model=list[SettingResponse])
 async def update_settings(updates: list[SettingUpdate], session: AsyncSession = Depends(get_session)):
     """Update one or more settings."""
+    previous_mode = (await load_rules(session)).sales_mode
     for update in updates:
+        if update.key == SETTING_SALES_MODE and update.value not in set(SalesMode):
+            raise HTTPException(status_code=400, detail="Verkaufsmodus: private oder commercial")
         if update.key in ENV_ONLY_SETTINGS:
             raise HTTPException(
                 status_code=400,
@@ -225,6 +271,14 @@ async def update_settings(updates: list[SettingUpdate], session: AsyncSession = 
             raise HTTPException(status_code=400, detail="Catawiki-Intervall: daily, weekly oder off")
         if update.key == "ka_autopost_without_approval" and update.value not in {"true", "false"}:
             raise HTTPException(status_code=400, detail="Ohne Freigabe einstellen: true oder false")
+        if update.key == SETTING_AUTO_PRICING and update.value not in {"true", "false"}:
+            raise HTTPException(status_code=400, detail="Preise automatisch senken: true oder false")
+        rule = update.key.removeprefix(SETTING_PREFIX)
+        if update.key.startswith(SETTING_PREFIX) and rule in LIMITS:
+            try:
+                parse_rule(rule, update.value)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
         default = DEFAULT_SETTINGS_BY_KEY.get(update.key)
         if default is None:
             raise HTTPException(status_code=400, detail=f"Unbekannter Setting-Key: {update.key}")
@@ -236,8 +290,77 @@ async def update_settings(updates: list[SettingUpdate], session: AsyncSession = 
         else:
             session.add(AppSetting(**{**default, "value": update.value}))
 
+    await session.flush()
+    mode = (await load_rules(session)).sales_mode
+    if mode is not previous_mode:
+        await _switch_sales_mode(session, mode)
     await session.commit()
     return await list_settings(session=session)
+
+
+async def _switch_sales_mode(session: AsyncSession, mode: SalesMode) -> None:
+    """Entwuerfe mitnehmen. Freigegebene Texte aendert die App nicht hinter dem Ruecken."""
+    query = select(func.count(ListingPostingJob.id)).where(ListingPostingJob.status.in_(OPEN_POSTING_STATUSES))
+    open_jobs = (await session.execute(query)).scalar_one()
+    if open_jobs:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Offene Einstell-Aufträge: {open_jobs}. Erst abschließen oder abbrechen, dann den Modus wechseln",
+        )
+    changed = await switch_drafts(session, mode)
+    logger.info("sales_mode.switched", mode=mode.value, drafts=changed)
+
+
+class FeeResponse(BaseModel):
+    platform: str
+    summary: str
+    not_included: str | None
+    source: str
+    read_on: date
+
+
+class SalesModeResponse(BaseModel):
+    mode: SalesMode
+    note: str
+    fees: list[FeeResponse]
+
+
+class SalesModesResponse(BaseModel):
+    current: SalesMode
+    modes: list[SalesModeResponse]
+    # Laufende Anzeigen, deren Text nicht zum aktuellen Modus passt. Die App aendert sie nicht.
+    running_mismatches: int
+
+
+@router.get("/sales-modes", response_model=SalesModesResponse)
+async def sales_modes(session: AsyncSession = Depends(get_session)):
+    """Gebuehren und Textbausteine beider Modi, fuer den Vergleich vor dem Umschalten."""
+    current = (await load_rules(session)).sales_mode
+    running = await session.execute(
+        select(Listing.body).where(Listing.status.in_((ListingStatus.ACTIVE.value, ListingStatus.PAUSED.value)))
+    )
+    return SalesModesResponse(
+        current=current,
+        modes=[
+            SalesModeResponse(
+                mode=mode,
+                note=NOTES[mode],
+                fees=[
+                    FeeResponse(
+                        platform=platform,
+                        summary=fee.summary,
+                        not_included=fee.not_included,
+                        source=fee.source,
+                        read_on=fee.read_on,
+                    )
+                    for (fee_mode, platform), fee in FEES.items()
+                    if fee_mode is mode
+                ],
+            )
+            for mode in SalesMode
+        ],
+        running_mismatches=sum(1 for body in running.scalars() if text_problem(body, current)),
+    )
 
 
 # Berichte, deren Heartbeat bei totem Telegram auf "error" steht. Ohne

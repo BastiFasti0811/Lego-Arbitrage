@@ -249,7 +249,7 @@ async def test_running_listing_without_location_stays_usable(db):
     item = await _add(db, location_box=None, location_slot=None)
     listing = _listing(db, item.id, ListingStatus.ACTIVE.value)
     for change in ({"current_price": 45.0}, {"status": "PAUSED"}, {"status": "ACTIVE"}):
-        await update_listing(item.id, listing.id, ListingUpdate(**change), db)
+        await update_listing(item.id, listing.id, ListingUpdate(**change), session=db)
     assert (listing.status, listing.current_price) == (ListingStatus.ACTIVE.value, 45.0)
 
 

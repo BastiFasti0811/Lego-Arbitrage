@@ -50,32 +50,30 @@ def split_image_note(body: str) -> tuple[str, str]:
     return _NOTE.sub("", body), match.group().strip() if match else ""
 
 
-def _make_room(text: str, note: str) -> str:
-    """Text am Ende kuerzen, wenn erst der Hinweis ihn ueber die Kleinanzeigen-Grenze hebt.
-
-    Ein schon ohne Hinweis zu langer Text bleibt: den lehnt der Einstell-Auftrag mit Meldung ab."""
-    room = KA_BODY_MAX - len(note)
-    if len(text) <= room or len(text) > KA_BODY_MAX:
-        return text
-    return text[: room - 2].rsplit(None, 1)[0] + " …"
-
-
 def with_image_note(body: str | None, item: InventoryItem, platform: str) -> str | None:
     """Anzeigentext mit genau dem Hinweis, der zu den Bildern der Anzeige passt.
 
-    Mehrfach anwendbar: ein vorhandener Hinweis wird ersetzt oder entfernt."""
+    Mehrfach anwendbar: ein vorhandener Hinweis wird ersetzt oder entfernt.
+    Kuerzt nie: Am Textende stehen Kennzeichnung und Rechtstexte (#91). Was dadurch zu lang
+    wird, meldet `length_problem`."""
     if not body:
         return body
     text, _ = split_image_note(body)
     photo = official_photo(item)
     if photo is None or not own_photos(item) or not allows_official_image(item.condition, platform):
         return text
-    text = text.rstrip()
-    note = f"\n\n{_NOTE_START} (Quelle: {photo.source}), kein Foto des angebotenen Artikels."
-    if platform == ListingPlatform.KLEINANZEIGEN.value:
-        text = _make_room(text, note)
-    return text + note
+    return f"{text.rstrip()}\n\n{_NOTE_START} (Quelle: {photo.source}), kein Foto des angebotenen Artikels."
 
 
 def sync_image_note(listing: Listing, item: InventoryItem) -> None:
     listing.body = with_image_note(listing.body, item, listing.platform)
+
+
+def length_problem(listing: Listing, item: InventoryItem) -> str | None:
+    """Warum der Text samt Bildhinweis nicht in das Feld von Kleinanzeigen passt, sonst None."""
+    if listing.platform != ListingPlatform.KLEINANZEIGEN.value:
+        return None
+    length = len(with_image_note(listing.body, item, listing.platform) or "")
+    if length <= KA_BODY_MAX:
+        return None
+    return f"Der Text ist zu lang: {length} Zeichen, Kleinanzeigen nimmt höchstens {KA_BODY_MAX} — bitte kürzen"
