@@ -23,7 +23,6 @@ from app.services.work_tasks import (
     TaskAnswerError,
     answer_task,
     first_listed_on,
-    load_items,
     review_due_on,
     sync_tasks,
 )
@@ -87,10 +86,10 @@ class TaskDoneRequest(BaseModel):
     resolution: ReviewResolution | None = None
 
 
-def _review_items(items, synced: SyncResult, now: datetime) -> list[ReviewItemResponse]:
+def _review_items(synced: SyncResult, now: datetime) -> list[ReviewItemResponse]:
     open_reviews = {t.entity_id: t.id for t in synced.open_tasks if t.kind == TaskKind.PRUEFUNG_90D.value}
     entries = []
-    for item in items:
+    for item in synced.items:
         answer = synced.answers.get(item.id)
         next_review_on = review_due_on(item, answer.closed_at if answer else None)
         if next_review_on is None:
@@ -127,7 +126,8 @@ def _task_response(task: WorkTask, now: datetime) -> TaskResponse:
     )
 
 
-def build_dashboard(items, synced: SyncResult, now: datetime) -> DashboardResponse:
+def build_dashboard(synced: SyncResult, now: datetime) -> DashboardResponse:
+    items = synced.items
     new_since = now - timedelta(days=NEW_ITEM_DAYS)
     new_items = [
         NewItemResponse(
@@ -160,7 +160,7 @@ def build_dashboard(items, synced: SyncResult, now: datetime) -> DashboardRespon
         new_items=sorted(new_items, key=lambda e: (e.created_at, e.item_id), reverse=True),
         new_item_days=NEW_ITEM_DAYS,
         active_listings=sorted(active, key=lambda e: (-(e.days_online or 0), e.listing_id)),
-        review_items=_review_items(items, synced, now),
+        review_items=_review_items(synced, now),
         review_after_days=REVIEW_AFTER_DAYS,
     )
 
@@ -169,9 +169,8 @@ def build_dashboard(items, synced: SyncResult, now: datetime) -> DashboardRespon
 async def dashboard(session: AsyncSession = Depends(get_session)) -> DashboardResponse:
     """Zieht die Aufgabenliste nach, damit ein eben erledigter Handgriff sofort verschwindet."""
     now = datetime.now(UTC)
-    items = await load_items(session)
-    synced = await sync_tasks(session, items, now)
-    response = build_dashboard(items, synced, now)
+    synced = await sync_tasks(session, now)
+    response = build_dashboard(synced, now)
     await session.commit()
     return response
 

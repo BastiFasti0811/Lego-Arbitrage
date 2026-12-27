@@ -153,6 +153,7 @@ def plan_tasks(items, now: datetime, answers: dict[int, WorkTask]) -> dict[tuple
 
 @dataclass
 class SyncResult:
+    items: list[InventoryItem] = field(default_factory=list)  # der Bestand, auf dem der Abgleich beruht
     open_tasks: list[WorkTask] = field(default_factory=list)
     answers: dict[int, WorkTask] = field(default_factory=dict)
     opened: int = 0
@@ -187,11 +188,14 @@ async def _load_answers(session: AsyncSession) -> dict[int, WorkTask]:
     return {task.entity_id: task for task in rows.scalars()}  # die juengste gewinnt
 
 
-async def sync_tasks(session: AsyncSession, items, now: datetime) -> SyncResult:
-    """Offene Aufgaben an den Bestand angleichen. Committet nicht."""
+async def sync_tasks(session: AsyncSession, now: datetime) -> SyncResult:
+    """Offene Aufgaben an den Bestand angleichen. Committet nicht.
+
+    Der Bestand wird erst unter der Sperre geladen. Sonst schloesse ein wartender
+    Abgleich mit altem Stand, was der vorige gerade angelegt hat."""
     await lock_tasks(session)
-    result = SyncResult(answers=await _load_answers(session))
-    wanted = plan_tasks(items, now, result.answers)
+    result = SyncResult(items=await load_items(session), answers=await _load_answers(session))
+    wanted = plan_tasks(result.items, now, result.answers)
     rows = await session.execute(select(WorkTask).where(WorkTask.status == TaskStatus.OPEN.value))
     for task in rows.scalars():
         spec = wanted.pop((task.kind, task.entity_type, task.entity_id), None)

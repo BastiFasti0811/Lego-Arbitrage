@@ -21,7 +21,7 @@ from app.models import base as model_base
 from app.models.inventory import InventoryItem
 from app.models.inventory_photo import InventoryPhoto
 from app.models.listing import Listing
-from app.services.work_tasks import load_items, review_due_on, sync_tasks
+from app.services.work_tasks import lock_tasks, review_due_on, sync_tasks
 from app.tasks import work_tasks as celery_work_tasks
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
@@ -96,7 +96,7 @@ async def _change(sessions, model, row_id, **values) -> None:
 async def _tasks(sessions, now=None) -> list[WorkTask]:
     """Ein Abgleich, danach alle Zeilen in Anlagereihenfolge."""
     async with sessions() as session:
-        await sync_tasks(session, await load_items(session), now or datetime.now(UTC))
+        await sync_tasks(session, now or datetime.now(UTC))
         await session.commit()
         return list((await session.execute(select(WorkTask).order_by(WorkTask.id))).scalars())
 
@@ -264,3 +264,16 @@ async def test_two_dashboards_at_once_create_each_task_once(sessions, client):
     assert [r.status_code for r in responses] == [200] * 6
     async with sessions() as session:
         assert len((await session.execute(select(WorkTask.id))).all()) == 5
+
+
+@pytest.mark.skipif(not POSTGRES, reason="braucht Postgres")
+async def test_a_waiting_sync_sees_what_was_sold_in_the_meantime(sessions, client):
+    item_id = await _add(sessions, _listing("EBAY"))
+    async with sessions() as other:
+        await lock_tasks(other)
+        waiting = asyncio.create_task(client.get("/api/dashboard"))
+        await asyncio.sleep(0.3)  # steht jetzt vor der Sperre
+        await _change(sessions, InventoryItem, item_id, status="SOLD")
+        await other.commit()
+
+    assert [t["kind"] for t in (await waiting).json()["tasks"]] == ["ebay_beenden"]

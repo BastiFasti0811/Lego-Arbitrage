@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import structlog
 
 from app.models.base import async_session
-from app.services.work_tasks import load_items, sync_tasks
+from app.services.work_tasks import sync_tasks
 from app.tasks.async_runner import run_async as _run_async
 from app.tasks.celery_app import celery_app
 
@@ -19,7 +19,7 @@ def sync_work_tasks_task() -> dict:
 
 async def _sync_async() -> dict:
     async with async_session() as session:
-        result = await sync_tasks(session, await load_items(session), datetime.now(UTC))
+        result = await sync_tasks(session, datetime.now(UTC))
         await session.commit()
     counts = {"opened": result.opened, "closed": result.closed, "open": len(result.open_tasks)}
     logger.info("work_tasks.synced", **counts)

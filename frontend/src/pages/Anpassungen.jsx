@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import SuggestionActions from "../components/SuggestionActions";
@@ -130,12 +130,15 @@ export default function Anpassungen() {
     refetchInterval: 5 * 60_000,
   });
 
-  // Direktlink von der Startseite: /anpassungen#listing-12
+  // Direktlink von der Startseite: /anpassungen#listing-12. Einmal scrollen, sobald der
+  // Eintrag da ist; ein alter Cache kennt ihn womöglich noch nicht.
+  const scrolled = useRef(false);
   useEffect(() => {
-    if (!isLoading && window.location.hash) {
-      document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ block: "center" });
-    }
-  }, [isLoading]);
+    const target = !scrolled.current && window.location.hash && document.getElementById(window.location.hash.slice(1));
+    if (!target) return;
+    scrolled.current = true;
+    target.scrollIntoView({ block: "center" });
+  }, [data]);
 
   if (isLoading) {
     return <p className="text-text-secondary">Lade fällige Anpassungen …</p>;
