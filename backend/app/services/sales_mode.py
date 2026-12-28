@@ -126,11 +126,18 @@ _EXCLUDABLE = (
 _GAP_STEP = r"(?:[^.,;!?\n]|\.(?!\s)|,[^.,;!?\n]*,)"
 _GAP = rf"{_GAP_STEP}{{0,60}}?"
 # "Garantie inkl. Versand ins Ausland ausgeschlossen" schliesst den Versand aus, nicht die Garantie.
-# Bewusst eng: Mit Verb ("ist ausgeschlossen") oder anderem Zusatz ("inkl. Versandkosten") bleibt es gesperrt.
-_DELIVERY = (
-    r"\b(?:inkl|einschl|zzgl)\.?\s*(?:versand\s+(?:ins|nach)|auslandsversand|selbstabholung)\b"
-    r"(?![^.,;!?\n]{0,60}\b(?:ist|sind|wird|werden)\b)"
+# Bewusst eng: Mit Verb ("ist ausgeschlossen"), ohne Zielort ("Versand nach Zahlungseingang") oder mit
+# anderem Zusatz ("inkl. Versandkosten") bleibt es gesperrt. Ein fehlendes Land sperrt nur.
+_ABROAD = (
+    r"(?:(?:\w+-)?ausland|(?:ö|oe)sterreich|frankreich|italien|spanien|polen|belgien|d(?:ä|ae)nemark|(?:ü|ue)bersee)"
 )
+_VERB = r"\b(?:ist|sind|wird|werden|bleibt|bleiben)\b"
+_DELIVERY = (
+    rf"\b(?:inkl|einschl|zzgl)\.?\s*(?:versand\s+(?:ins|nach)\s+{_ABROAD}|auslandsversand|selbstabholung)\b"
+    rf"(?![^.,;!?\n]{{0,60}}{_VERB})"
+)
+_EXCLUDED = r"(?<!nicht )\b(?:ausgeschlossen|ausgenommen|entf(?:ä|ae)llt|entfallen)\b"
+_REFUSED = r"\bnicht\s+(?:m(?:ö|oe)glich|gew(?:ä|ae)hrt|(?:ü|ue)bernommen|gegeben|angeboten)\b"
 _GAP_TO_EXCLUSION = rf"(?:(?!{_DELIVERY}){_GAP_STEP}){{0,60}}?"
 # Woerter, nach denen der Satz weitergeht, in jeder Schreibweise ("Gesetzliche", "ODER").
 _LINK = (
@@ -152,8 +159,11 @@ _PRIVATE_HINT = re.compile(
             rf"\bausschlu(?:ss|ß){_GAP}{_EXCLUDABLE}",
             rf"\bausgeschlossen\s*(?:ist|sind|:){_GAP}{_EXCLUDABLE}",
             rf"{_EXCLUDABLE}s?ausschlu(?:ss|ß)",
-            rf"{_EXCLUDABLE}{_GAP_TO_EXCLUSION}(?<!nicht )\b(?:ausgeschlossen|ausgenommen|entf(?:ä|ae)llt|entfallen)\b",
-            rf"{_EXCLUDABLE}{_GAP_TO_EXCLUSION}\bnicht\s+(?:m(?:ö|oe)glich|gew(?:ä|ae)hrt|(?:ü|ue)bernommen|gegeben|angeboten)\b",
+            rf"{_EXCLUDABLE}{_GAP_TO_EXCLUSION}{_EXCLUDED}",
+            rf"{_EXCLUDABLE}{_GAP_TO_EXCLUSION}{_REFUSED}",
+            # Mit Verb im Satz zaehlt der Lieferzusatz nicht, ob das Verb vor oder hinter ihm steht (#97).
+            rf"{_EXCLUDABLE}{_GAP}{_VERB}{_GAP}(?:{_EXCLUDED}|{_REFUSED})",
+            rf"{_VERB}{_GAP}{_EXCLUDABLE}{_GAP}(?:{_EXCLUDED}|{_REFUSED})",
             rf"\bschlie(?:ß|ss)e\w*\b{_GAP}{_EXCLUDABLE}{_GAP}\baus\b",
             rf"{_EXCLUDABLE}{_GAP}\bschlie(?:ß|ss)e\w*\b{_GAP}\baus\b",
         )
