@@ -196,7 +196,8 @@ def _unwrapped(text: str) -> str:
 
     Ein Umbruch trennt nur dann keinen Satz, wenn die Zeile davor offen endet ("jeglicher") oder
     die naechste klein weitergeht. Wer alles klein schreibt, beginnt auch neue Saetze klein; dort
-    zaehlt nur ein Verb, das allein keinen Satz beginnt."""
+    zaehlt nur ein Verb aus `_VERB`. Manche davon koennen auch einen Satz beginnen ("Habe ..."):
+    Dann wird zu viel verbunden, was eher sperrt als freigibt."""
     lines: list[str] = []
     previous, capitalized = "", False
     for line in map(str.strip, text.splitlines()):
@@ -205,7 +206,9 @@ def _unwrapped(text: str) -> str:
             lines[-1] += f" {line}"
         else:
             lines.append(line)
-            capitalized = next((char for char in line if char.isalpha()), "").isupper()
+            capitalized = False
+        # Auch eine angehaengte Zeile zaehlt: Sonst bliebe nach "Habe ..." die naechste Zeile getrennt.
+        capitalized = capitalized or next((char for char in line if char.isalpha()), "").isupper()
         previous = line
     return _ABBREVIATION_DOT.sub(r"\1", "\n".join(lines))
 
