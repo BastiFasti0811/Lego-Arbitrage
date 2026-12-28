@@ -2,7 +2,7 @@
 Aufrufe-Sperre, Mindest-Stichprobe, Grund je Aenderung, Automatik nach 20 Bestaetigungen."""
 
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
@@ -302,7 +302,7 @@ def fake():
     return FakeEbay()
 
 
-async def _due_offer(db, fake, photo_root):
+async def _due_offer(db, fake, photo_root, now=None):
     """Laufendes API-Angebot, 30 Tage online, faellig und mit bekanntem Einkaufspreis."""
     listing, item = await _published(db, fake, photo_root)
     item.buy_price = 50.0
@@ -310,15 +310,17 @@ async def _due_offer(db, fake, photo_root):
     listing.current_price = 200.0
     listing.min_price = None
     listing.check_interval_days, listing.price_drop_percent = 21, 5.0
-    listing.listed_at = date.today() - timedelta(days=30)
-    listing.next_check_at = datetime.now(UTC) - timedelta(hours=1)
+    # Die Regel zaehlt Tage nach dem UTC-Datum; `date.today()` waere das lokale.
+    now = now or datetime.now(UTC)
+    listing.listed_at = now.date() - timedelta(days=30)
+    listing.next_check_at = now - timedelta(hours=1)
     await db.commit()
     fake.calls.clear()
     return listing, item
 
 
-async def _confirmed(db, listing, count):
-    long_ago = datetime.now(UTC) - timedelta(days=100)
+async def _confirmed(db, listing, count, now=None):
+    long_ago = (now or datetime.now(UTC)) - timedelta(days=100)
     for _ in range(count):  # Erhoehungen, damit sie nicht gegen die Hoechstzahl zaehlen
         db.add(
             ListingPriceChange(
@@ -329,7 +331,7 @@ async def _confirmed(db, listing, count):
     db._session.expire_all()
 
 
-async def _run_check(monkeypatch, db, fake, *, enabled, **config):
+async def _run_check(monkeypatch, db, fake, *, enabled, now=None, **config):
     db.add(AppSetting(key="auto_pricing", value=str(enabled).lower(), category="pricing"))
     await db.commit()
     plans = []
@@ -353,7 +355,7 @@ async def _run_check(monkeypatch, db, fake, *, enabled, **config):
         "ebay_client",
         lambda: EbayClient(replace(CONFIG, **config), confirmed=True, transport=httpx.MockTransport(fake.handler)),
     )
-    await listing_check_task._check_async()
+    await listing_check_task._check_async(now)
     db._session.expire_all()
     return plans[0]
 
@@ -378,11 +380,14 @@ async def test_without_switch_or_confirmations_it_stays_a_proposal(
     assert plan.applied == [] and fake.calls == []
 
 
-async def test_automatic_drop_goes_to_ebay_and_is_logged(monkeypatch, db, fake, photo_root):
-    listing, _item_row = await _due_offer(db, fake, photo_root)
-    await _confirmed(db, listing, 20)
+# Kurz nach Mitternacht liegt das Berliner Datum einen Tag vor dem UTC-Datum (#98).
+@pytest.mark.parametrize("clock", ["00:30", "12:00"])
+async def test_automatic_drop_goes_to_ebay_and_is_logged(monkeypatch, db, fake, photo_root, clock):
+    now = datetime.fromisoformat(f"2027-01-22T{clock}+01:00").astimezone(UTC)  # wie im Task
+    listing, _item_row = await _due_offer(db, fake, photo_root, now)
+    await _confirmed(db, listing, 20, now)
 
-    plan = await _run_check(monkeypatch, db, fake, enabled=True)
+    plan = await _run_check(monkeypatch, db, fake, enabled=True, now=now)
 
     assert (listing.current_price, listing.suggested_price) == (190.0, None)
     change = listing.price_changes[-1]
