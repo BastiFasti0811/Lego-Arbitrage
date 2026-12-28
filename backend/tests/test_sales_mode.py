@@ -223,6 +223,15 @@ def test_round_trip_keeps_everything_around_a_replaced_sentence(sentence):
         "Garantie inkl. Versand ins Ausland ist ausgeschlossen.",
         "Garantie ausgeschlossen inkl. Versand ins Ausland",
         "Garantie inkl. Versand ins Ausland und Rücknahme ausgeschlossen",
+        # Verb vor "inkl." (#97)
+        "Die Gewährleistung ist inkl. Selbstabholung ausgeschlossen",
+        "Garantie wird inkl. Versand ins Ausland ausgeschlossen",
+        "Gewährleistung inkl. Selbstabholung bleibt ausgeschlossen",
+        "Gewährleistung inkl. Versand nach Zahlungseingang ausgeschlossen",
+        "Hiermit wird die Gewährleistung inkl. Selbstabholung ausgeschlossen",
+        "Die Gewährleistung ist inkl.\nSelbstabholung ausgeschlossen",
+        "Rücknahme wird inkl. Versand ins Ausland nicht angeboten",
+        "Garantie inkl. Selbstabholung ausgeschlossen ist hier üblich",
     ],
 )
 def test_commercial_text_with_an_exclusion_is_blocked(phrase):
@@ -267,6 +276,10 @@ def test_commercial_text_with_an_exclusion_is_blocked(phrase):
         "Garantie inkl.\nVersand ins Ausland ausgeschlossen",
         "Garantie bis 2028 lt. Rechnung inkl. Selbstabholung ausgeschlossen",
         "GARANTIE INKL.\nVERSAND INS AUSLAND NICHT MÖGLICH",
+        # Lieferzusatz mit Zielort (#97)
+        "Garantie inkl. Versand nach Österreich ausgeschlossen",
+        "Garantie inkl. Versand ins EU-Ausland ausgeschlossen",
+        "Die Garantie ist noch gültig. Versand ins Ausland ausgeschlossen",
         "Angaben ohne Gewähr.",
     ],
 )
