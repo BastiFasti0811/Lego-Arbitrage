@@ -232,6 +232,20 @@ def test_round_trip_keeps_everything_around_a_replaced_sentence(sentence):
         "Die Gewährleistung ist inkl.\nSelbstabholung ausgeschlossen",
         "Rücknahme wird inkl. Versand ins Ausland nicht angeboten",
         "Garantie inkl. Selbstabholung ausgeschlossen ist hier üblich",
+        # weitere Verben und "entfällt" (#100)
+        "Gewährleistung wurde inkl. Selbstabholung ausgeschlossen",
+        "Gewährleistung gilt inkl. Selbstabholung als ausgeschlossen",
+        "Gewährleistung haben wir inkl. Selbstabholung ausgeschlossen",
+        "Rücknahme inkl. Selbstabholung entfällt",
+        "Gewährleistung sei inkl. Selbstabholung ausgeschlossen",
+        "Wurde die Gewährleistung inkl. Selbstabholung ausgeschlossen",
+        "DIE GEWÄHRLEISTUNG INKL. SELBSTABHOLUNG\nBLEIBT AUSGESCHLOSSEN",
+        "die gewährleistung inkl. selbstabholung\nwurde ausgeschlossen",
+        # Verbzeile nach kleingeschriebenem Anfang: die naechste Zeile gehoert noch dazu (#100)
+        "neu und ungeöffnet\nHabe die Gewährleistung\nhiermit ausgeschlossen",
+        "inkl. OVP und Anleitung\nHaben Gewährleistung und Rücknahme\nausgeschlossen",
+        "lego 75192 neu\nWar nie aufgebaut, Rücknahme\nausgeschlossen",
+        "lego 75192 neu\nGilt als Neuware, Gewährleistung\nausgeschlossen",
     ],
 )
 def test_commercial_text_with_an_exclusion_is_blocked(phrase):
@@ -281,6 +295,7 @@ def test_commercial_text_with_an_exclusion_is_blocked(phrase):
         "Garantie inkl. Versand ins EU-Ausland ausgeschlossen",
         "Die Garantie ist noch gültig. Versand ins Ausland ausgeschlossen",
         "Angaben ohne Gewähr.",
+        "Die Gewährleistung wurde inkl. Selbstabholung nicht ausgeschlossen",
     ],
 )
 def test_harmless_commercial_text_is_not_blocked(phrase):
