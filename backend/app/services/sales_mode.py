@@ -131,12 +131,18 @@ _GAP = rf"{_GAP_STEP}{{0,60}}?"
 _ABROAD = (
     r"(?:(?:\w+-)?ausland|(?:ö|oe)sterreich|frankreich|italien|spanien|polen|belgien|d(?:ä|ae)nemark|(?:ü|ue)bersee)"
 )
-_VERB = r"\b(?:ist|sind|wird|werden|bleibt|bleiben)\b"
+# Eine Liste fuer die Ausnahme und fuer den Umbruch in `_unwrapped`.
+_VERB = (
+    r"\b(?:ist|sind|sei|seien|war|waren|wird|werden|wurde|wurden|worden|bleibt|bleiben|gilt|gelten"
+    r"|hab|habe|haben|habt|hat|hatte|hatten)\b"
+)
+# "entfällt" schliesst selbst aus und hebt die Ausnahme deshalb auch ohne anderes Verb auf (#100).
+_DROPPED = r"entf(?:ä|ae)llt|entfallen"
 _DELIVERY = (
     rf"\b(?:inkl|einschl|zzgl)\.?\s*(?:versand\s+(?:ins|nach)\s+{_ABROAD}|auslandsversand|selbstabholung)\b"
-    rf"(?![^.,;!?\n]{{0,60}}{_VERB})"
+    rf"(?![^.,;!?\n]{{0,60}}(?:{_VERB}|\b(?:{_DROPPED})\b))"
 )
-_EXCLUDED = r"(?<!nicht )\b(?:ausgeschlossen|ausgenommen|entf(?:ä|ae)llt|entfallen)\b"
+_EXCLUDED = rf"(?<!nicht )\b(?:ausgeschlossen|ausgenommen|{_DROPPED})\b"
 _REFUSED = r"\bnicht\s+(?:m(?:ö|oe)glich|gew(?:ä|ae)hrt|(?:ü|ue)bernommen|gegeben|angeboten)\b"
 _GAP_TO_EXCLUSION = rf"(?:(?!{_DELIVERY}){_GAP_STEP}){{0,60}}?"
 # Woerter, nach denen der Satz weitergeht, in jeder Schreibweise ("Gesetzliche", "ODER").
@@ -176,6 +182,7 @@ _ABBREVIATION = (
     r"|nr|abs|[^\W\d_])|(?:usw|etc)(?=\.\s+(?-i:[a-zäöüß])))\.(?=\s|\Z)"
 )
 _ABBREVIATION_DOT = re.compile(_ABBREVIATION, re.IGNORECASE)
+_STARTS_WITH_VERB = re.compile(rf"{_VERB}\s", re.IGNORECASE)
 _OPEN_END = re.compile(rf"(?:\b(?:{_LINK}|ist|sind)|{_ABBREVIATION})\Z", re.IGNORECASE)
 _COMMERCIAL_LINE = re.compile(rf"^{COMMERCIAL_LABEL}\b", re.MULTILINE)
 
@@ -193,8 +200,7 @@ def _unwrapped(text: str) -> str:
     lines: list[str] = []
     previous, capitalized = "", False
     for line in map(str.strip, text.splitlines()):
-        starts_with_verb = line.lower().startswith(("ist ", "sind ", "wird ", "werden "))
-        continues = starts_with_verb or (capitalized and line[:1].islower())
+        continues = bool(_STARTS_WITH_VERB.match(line)) or (capitalized and line[:1].islower())
         if previous and line and (continues or _OPEN_END.search(previous)):
             lines[-1] += f" {line}"
         else:
