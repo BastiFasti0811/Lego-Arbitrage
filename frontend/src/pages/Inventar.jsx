@@ -364,6 +364,13 @@ export default function Inventar() {
     setSearch("");
   };
 
+  // Aufgabe "Anzeige einstellen": Uebergabepaket am Posten oeffnen.
+  const openTask = (task) => {
+    const item = (items || []).find((x) => x.id === task.item_id);
+    if (item) setListingItem(item);
+    else toast.info("Der Posten ist gerade herausgefiltert — Typ-Filter auf „Alle“ stellen");
+  };
+
   // "Naechste 3": derselbe Weg wie "Verkaufen > Inserat vorbereiten" am Posten.
   // Danach faellt der Posten aus der Liste (er hat jetzt einen Entwurf).
   const prepareCandidate = async (candidate) => {
@@ -394,6 +401,7 @@ export default function Inventar() {
         onShowWithoutLocation={() => showOnly({ location: "without" })}
         onShowReady={() => showOnly({ listing: "ready" })}
         onPrepareCandidate={prepareCandidate}
+        onOpenTask={openTask}
         preparingId={preparingId}
       />
 

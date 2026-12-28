@@ -9,7 +9,7 @@ mit dem neuen Schema weiter (Rollback). Schon verkaufte Posten bekommen keine
 Pickzeile. Die Regeln sind hier eingefroren (Stand app/domain/stock_location.py).
 
 Revision ID: d9b3e6a1f572
-Revises: e7a1c4f9b260
+Revises: e1b8d5c3a720
 """
 
 import logging
@@ -20,7 +20,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "d9b3e6a1f572"
-down_revision = "e7a1c4f9b260"
+down_revision = "e1b8d5c3a720"
 branch_labels = None
 depends_on = None
 

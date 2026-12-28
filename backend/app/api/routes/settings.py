@@ -11,13 +11,12 @@ import httpx
 import structlog
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AppSetting, get_session
 from app.models.heartbeat import TaskHeartbeat
 from app.models.listing import Listing, ListingStatus
-from app.models.listing_posting_job import OPEN_POSTING_STATUSES, ListingPostingJob
 from app.runtime_settings import ENV_ONLY_SETTINGS, env_secret, get_settings_map
 from app.services.listing_prepare import switch_drafts
 from app.services.pricing_rules import (
@@ -177,16 +176,6 @@ DEFAULT_SETTINGS = [
         "value": "20",
     },
     {
-        "key": "ka_autopost_without_approval",
-        "category": "kleinanzeigen",
-        "label": "Ohne Freigabe einstellen",
-        "description": (
-            "true = der Agent stellt freigegebene Kleinanzeigen-Entwürfe ohne Klick je Anzeige ein. "
-            "Greift erst nach den ersten drei eingestellten Anzeigen; Tageslimit (3) und Pausen bleiben."
-        ),
-        "value": "false",
-    },
-    {
         "key": SETTING_SALES_MODE,
         "category": "sales",
         "label": "Verkaufsmodus",
@@ -269,8 +258,6 @@ async def update_settings(updates: list[SettingUpdate], session: AsyncSession = 
             )
         if update.key == "catawiki_scan_frequency" and update.value not in {"daily", "weekly", "off"}:
             raise HTTPException(status_code=400, detail="Catawiki-Intervall: daily, weekly oder off")
-        if update.key == "ka_autopost_without_approval" and update.value not in {"true", "false"}:
-            raise HTTPException(status_code=400, detail="Ohne Freigabe einstellen: true oder false")
         if update.key == SETTING_AUTO_PRICING and update.value not in {"true", "false"}:
             raise HTTPException(status_code=400, detail="Preise automatisch senken: true oder false")
         rule = update.key.removeprefix(SETTING_PREFIX)
@@ -299,14 +286,7 @@ async def update_settings(updates: list[SettingUpdate], session: AsyncSession = 
 
 
 async def _switch_sales_mode(session: AsyncSession, mode: SalesMode) -> None:
-    """Entwuerfe mitnehmen. Freigegebene Texte aendert die App nicht hinter dem Ruecken."""
-    query = select(func.count(ListingPostingJob.id)).where(ListingPostingJob.status.in_(OPEN_POSTING_STATUSES))
-    open_jobs = (await session.execute(query)).scalar_one()
-    if open_jobs:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Offene Einstell-Aufträge: {open_jobs}. Erst abschließen oder abbrechen, dann den Modus wechseln",
-        )
+    """Entwuerfe mitnehmen; laufende Anzeigen bleiben, wie sie sind."""
     changed = await switch_drafts(session, mode)
     logger.info("sales_mode.switched", mode=mode.value, drafts=changed)
 
