@@ -11,12 +11,12 @@ Ob privat oder gewerblich verkauft wird, entscheidet Sebastian mit dem Steuerber
 | Kleinanzeigen-Gebühr in der Untergrenze | 0 € | 4,49 € je Anzeige |
 | eBay-Rücknahme-Richtlinie | „Lego-Arbitrage“ (keine Rücknahme) | „Lego-Arbitrage gewerblich“, legt Sebastian selbst in eBay an |
 
-- Alle Entwürfe werden beim Umschalten umgestellt. Offene Einstell-Aufträge sperren den Wechsel, weil genau dieser Text freigegeben ist.
+- Alle Entwürfe werden beim Umschalten umgestellt.
 - Laufende Anzeigen ändert die App nicht. Die Einstellungsseite zählt, wie viele nicht zum Modus passen.
-- Solange ein Platzhalter im Text steht oder die Kennzeichnung nicht passt, stellt die App den Entwurf nicht ein (eBay-API und Einstell-Auftrag). Von Hand kopieren geht weiter.
+- Solange ein Platzhalter im Text steht oder die Kennzeichnung nicht passt, stellt die App den Entwurf nicht über die eBay-API ein. Für Kleinanzeigen nennt das Übergabepaket das Problem unter „Fehlt noch“, laden und kopieren geht weiter.
 - Beim Wechsel auf gewerblich entfernt die App nur einen vollständig bekannten Satz am Anfang eines Absatzes („Privatverkauf, keine Garantie/Rücknahme.“ und die Varianten aus den Entwürfen). Steht der Hinweis in einem anderen Satz, geht der Satz weiter („…, Abholung z.B. in Köln“) oder nennt er die Gewährleistung, bleibt der ganze Text stehen und ist gesperrt, bis er von Hand angepasst ist.
 - Gewerblich gesperrt sind gängige Hinweise auf Privatverkauf („Privater Verkauf“, „Verkauf von privat“) und gängige Ausschlüsse von Garantie, Gewährleistung, Mängelhaftung, Rücknahme, Rückgabe und Umtausch („keine …“, „ohne …“, „Ausschluss …“, „… ausgeschlossen“, „… nicht möglich“). Groß geschriebene Adjektive („Keine Gesetzliche Gewährleistung“), Zeilenumbrüche im Satz und Abkürzungen („jegl.“, „gem. § 437 Nr. 1 BGB“) zählen mit. Das ist eine Wortliste (`_PRIVATE_HINT`), keine Rechtsprüfung: Anders formulierte Ausschlüsse („Gekauft wie gesehen“, „Garantie: keine“, „Privat-Verkauf“) erkennt sie nicht.
-- Die App kürzt keinen Anzeigentext, in keinem Modus: weder beim Wechsel noch bei „Inserat vorbereiten“, Fotoänderungen oder der Übergabe an den Einstell-Agenten. Am Textende stehen Kennzeichnung und Rechtstexte. Ist ein Kleinanzeigen-Text samt Baustein und Bildhinweis länger als 4000 Zeichen, warnt „Inserat vorbereiten“ mit der Zeichenzahl, und der Einstell-Auftrag lehnt ihn ab.
+- Die App kürzt keinen Anzeigentext, in keinem Modus: weder beim Wechsel noch bei „Inserat vorbereiten“, Fotoänderungen oder im Übergabepaket. Am Textende stehen Kennzeichnung und Rechtstexte. Ist ein Kleinanzeigen-Text samt Baustein und Bildhinweis länger als 4000 Zeichen, warnt „Inserat vorbereiten“ mit der Zeichenzahl, und das Übergabepaket nennt ihn als Lücke.
 - Wer die Platzhalter durch geprüfte Texte ersetzt hat, behält sie: Ein Wechsel auf privat löscht sie nicht, sondern sperrt den Entwurf, bis der Text angepasst ist.
 
 ## Woher die Texte kommen

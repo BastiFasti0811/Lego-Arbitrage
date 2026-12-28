@@ -10,16 +10,19 @@ from fastapi import HTTPException
 
 from app.ai import AIProviderError, ListingText
 from app.ai.claude_provider import _listing_system
+from app.api.routes.ka_handover import get_handover
 from app.api.routes.listings import ListingPrepareRequest, due_adjustments, prepare_listing
 from app.api.routes.settings import SettingUpdate, sales_modes, update_settings
 from app.config import settings
 from app.models.inventory import InventoryPhoto
 from app.models.settings import AppSetting
-from app.services import ebay_listing, ka_posting, listing_prepare
+from app.services import ebay_listing, listing_prepare
 from app.services.ebay_api import EbayClient, EbayError, EbayInputError
+from app.services.ka_handover import build_handover, missing_parts
 from app.services.listing_rules import KA_BODY_MAX, cost_floor
 from app.services.official_image import with_image_note
 from app.services.pricing_rules import PricingRules, load_rules
+from app.services.sales_cockpit import load_cockpit
 from app.services.sales_mode import (
     COMMERCIAL_NOTE,
     FEES,
@@ -356,7 +359,7 @@ async def test_prepare_never_shortens_a_long_draft_after_the_switch(db, photo_ro
     before = draft.body = with_image_note(with_sales_note(text, PRIVATE), item, "KLEINANZEIGEN")
     await db.commit()
     assert len(before) <= KA_BODY_MAX
-    ka_posting.check_listing_postable(draft, item, PRIVATE)
+    assert missing_parts(draft, item, PRIVATE) == []
 
     await _switch(db, "commercial")
     if own_legal_text:
@@ -365,8 +368,8 @@ async def test_prepare_never_shortens_a_long_draft_after_the_switch(db, photo_ro
     prepared = await prepare_listing(item.id, ListingPrepareRequest(platform="KLEINANZEIGEN"), session=db)
     assert prepared.listing.body.startswith(f"{text}\n\n{note}\n\nHinweis: ")
     assert "zu lang" in prepared.warning and ("Platzhalter" in prepared.warning) is not own_legal_text
-    with pytest.raises(ka_posting.PostingError, match="zu lang"):
-        await ka_posting.request_posting(db, draft, item, dry_run=False, now=datetime.now(UTC))
+    handover = build_handover(draft, item, COMMERCIAL)
+    assert "zu lang" in handover.missing[-1] and handover.body == draft.body
 
     await _switch(db, "private")
     await prepare_listing(item.id, ListingPrepareRequest(platform="KLEINANZEIGEN"), session=db)
@@ -414,18 +417,6 @@ async def test_broken_value_in_the_database_means_private(db):
     db.add(AppSetting(key="sales_mode", value="kaputt", category="sales"))
     await db.flush()
     assert (await load_rules(db)).sales_mode is PRIVATE
-
-
-async def test_open_posting_job_blocks_the_switch(db, photo_root):
-    draft, item = _draft(db, photo_root, platform="KLEINANZEIGEN")
-    await ka_posting.request_posting(db, draft, item, dry_run=False, now=datetime.now(UTC))
-    await db.commit()
-    before = draft.body
-    with pytest.raises(HTTPException) as error:
-        await _switch(db, "commercial")
-    await db.rollback()
-    assert error.value.status_code == 409 and "Offene Einstell-Aufträge: 1" in error.value.detail
-    assert draft.body == before and (await load_rules(db)).sales_mode is PRIVATE
 
 
 # ── Neue Texte ───────────────────────────────────────────────────────
@@ -491,8 +482,10 @@ async def test_placeholders_never_go_online(db, photo_root, fake, client):
     async with client:
         with pytest.raises(EbayInputError, match="Platzhalter"):
             await ebay_listing.publish_listing(ebay, item, client, photo_root=photo_root, rules=rules)
-    with pytest.raises(ka_posting.PostingError, match="Platzhalter"):
-        await ka_posting.request_posting(db, ka, ka_item, dry_run=False, now=datetime.now(UTC))
+    # Ueber die Routen: Paket und Cockpit lesen den Modus aus den Einstellungen.
+    assert "Platzhalter" in (await get_handover(ka_item.id, ka.id, session=db)).missing[0]
+    [task] = (await load_cockpit(db)).posting_tasks
+    assert "Platzhalter" in task.missing[0]
     assert fake.calls == []
 
 

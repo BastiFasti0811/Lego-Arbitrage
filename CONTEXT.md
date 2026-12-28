@@ -29,8 +29,11 @@ Quelle für Set-Stammdaten (Name, Thema, Jahr, Teile, Minifiguren, Bild). Mit `R
 **eBay-Angebot (API)** (`listings.ebay_sku`, `ebay_offer_id`, `ebay_listing_id`):
 Ein eBay-Listing, das die App über die Sell API eingestellt hat (Nachtrag ADR 0002 vom 02.11.2026, docs/ebay.md). Entsteht nur auf Klick „Auf eBay einstellen" im Entwurf, als Festpreisangebot. Schreibzugriffe gehen nur mit `EBAY_DRY_RUN=false` und nach Bestätigung raus; im Testmodus (Standard) baut und loggt die App nur die Daten. Übernommene Preisvorschläge gehen sofort an eBay; „Beenden" zieht das Angebot zurück und gleicht seine Bestellungen sofort ab. Der Verkaufsabgleich (alle 30 min) markiert auf eBay Verkauftes im Inventar und meldet offene Anzeigen anderer Kanäle; ist ein Posten anderswo verkauft, meldet er das laufende eBay-Angebot, und Sebastian beendet es. Von Hand eingestellte eBay-Anzeigen haben keine SKU und bleiben außen vor.
 
-**Einstell-Auftrag** (`listing_posting_jobs`):
-Der Auftrag, einen Kleinanzeigen-Entwurf per Browser einzustellen (Nachtrag ADR 0002). Durchläuft REQUESTED (wartet auf Freigabe) → APPROVED → IN_PROGRESS → POSTED, als Testlauf DRAFT_SAVED (Formular gefüllt, nicht veröffentlicht). Je Entwurf höchstens ein offener Auftrag. Den Browser fährt der Skill `kleinanzeigen-einstellen`; Löschen ist keine Aktion.
+**Übergabepaket** (`GET /inventory/{id}/listings/{id}/handover` und `…/handover.zip`):
+Alles, was ein Mensch zum Einstellen auf Kleinanzeigen braucht: gekürzter Titel, Text, ganzer Europreis mit VB/Festpreis, Kategorie-Hinweis, Zustand, Direktlink und die aufbereiteten Fotos als ZIP. Fehlt etwas (z. B. Fotos), nennt das Paket die Lücke. Die App ruft Kleinanzeigen dafür nicht auf (ADR 0002).
+
+**Aufgabe „Anzeige einstellen"** (`posting_tasks` in `GET /inventory/cockpit`):
+Jeder Kleinanzeigen-Entwurf eines Postens im Bestand ohne laufende Anzeige. Abgeleitet, keine eigene Tabelle; erledigt, sobald die Anzeigen-URL eingetragen und das Listing ACTIVE ist.
 
 **Montags-Paket** (`app.tasks.listing_pack`):
 Montags 08:00 bereitet das System fünf nicht inserierte Lego-Artikel als Kleinanzeigen-Entwurf vor (Fotos zuerst, dann höchster Preisvorschlag) und schickt Fotos, Titel und Text per Telegram. Eingestellt wird weiter von Hand (ADR 0002).

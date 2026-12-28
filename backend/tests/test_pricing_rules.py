@@ -23,7 +23,6 @@ from app.models.settings import AppSetting
 from app.scrapers.base import ScrapedPrice
 from app.services import auto_pricing, ebay_listing
 from app.services.ebay_api import EbayClient
-from app.services.ka_posting import request_posting
 from app.services.listing_prepare import start_price
 from app.services.listing_rules import (
     DropBlock,
@@ -483,15 +482,5 @@ async def test_proposed_start_price_keeps_its_note_until_confirmed(monkeypatch, 
     assert prepared.listing.price_note in prepared.warning
 
     draft = db._session.get(Listing, prepared.listing.id)
-    # Auch wer ohne Freigabe je Anzeige einstellt, bestaetigt vorgeschlagene Preise einzeln.
-    db.add(AppSetting(key="ka_autopost_without_approval", value="true", category="kleinanzeigen"))
-    monkeypatch.setattr("app.services.ka_posting.APPROVAL_FREE_AFTER", 0)
-    await db.commit()
-    job = await request_posting(db, draft, item, dry_run=False, now=datetime.now(UTC))
-    assert job.status == "REQUESTED"
-    db._session.rollback()
-
     response = await update_listing(item.id, draft.id, ListingUpdate(current_price=90.0), session=db)
     assert response.price_note is None
-    job = await request_posting(db, draft, item, dry_run=False, now=datetime.now(UTC))
-    assert job.status == "APPROVED"

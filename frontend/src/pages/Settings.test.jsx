@@ -75,11 +75,11 @@ it("meldet laufende Anzeigen mit unpassendem Text", async () => {
 });
 
 it("zeigt, warum der Wechsel abgelehnt wurde, und lässt die Seite bedienbar", async () => {
-  api.updateSettings.mockRejectedValue(new Error("Offene Einstell-Aufträge: 1"));
+  api.updateSettings.mockRejectedValue(new Error("Unbekannter Verkaufsmodus"));
   api.salesModes.mockRejectedValue(new Error("Serverfehler"));
   renderPage();
   expect(await screen.findByRole("alert")).toHaveTextContent("Serverfehler");
   await userEvent.selectOptions(screen.getByLabelText("Ich verkaufe"), "commercial");
   await userEvent.click(screen.getByRole("button", { name: "Speichern" }));
-  expect(await screen.findByText(/Offene Einstell-Aufträge: 1/)).toBeInTheDocument();
+  expect(await screen.findByText(/Unbekannter Verkaufsmodus/)).toBeInTheDocument();
 });

@@ -33,8 +33,7 @@ export async function copyListingText(listing) {
 
 // "Inserat vorbereiten" (POST /inventory/{id}/listings/prepare): Entwurf mit
 // Text und Preisvorschlag anlegen oder den vorhandenen nehmen, Text in die
-// Zwischenablage. Eingestellt wird von Hand oder per Einstell-Auftrag
-// (ADR 0002). Gemeinsamer Weg fuer "Verkaufen" am Posten und "Naechste 3".
+// Zwischenablage. Eingestellt wird von Hand (ADR 0002). Gemeinsamer Weg fuer "Verkaufen" am Posten und "Naechste 3".
 // Liefert true bei Erfolg; Fehler meldet der Toast.
 export async function prepareListingWithToast(itemId, platform, toast) {
   try {
@@ -124,7 +123,7 @@ export function hasDraft(item) {
 }
 
 // Eigene Fotos; externer Foto-Link und offizielles Bild zaehlen nicht, eingestellt wird
-// nur mit Foto (Backend: app.services.sales_cockpit, ka_posting).
+// nur mit Foto (Backend: app.services.sales_cockpit).
 export function hasPhoto(item) {
   return ownPhotos(item).length > 0;
 }
