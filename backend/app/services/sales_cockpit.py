@@ -5,15 +5,16 @@ Der Engpass fuers Ziel 30/49 sind Fotos und das Einstellen, nicht die Texte
 
 - Lego-Posten im Bestand ohne Foto (hochgeladene Fotos; ein externer Foto-Link
   zaehlt nicht, eingestellt wird nur mit Foto);
-- Entwuerfe bereit zum Einstellen: Posten im Bestand ohne laufende Anzeige mit
-  einem DRAFT-Listing mit Preis und mindestens einem Foto (alle Warengruppen);
+- Posten im Bestand ohne Kiste (alle Warengruppen): ohne Lagerort kein Listing;
+- Entwuerfe bereit zum Einstellen: Posten im Bestand mit Kiste, ohne laufende
+  Anzeige, mit einem DRAFT-Listing mit Preis und mindestens einem Foto;
 - Aufgaben "Anzeige einstellen": jeder Kleinanzeigen-Entwurf ohne laufende
   Anzeige, mit dem, was noch fehlt. Abgeleitet, keine eigene Tabelle: erledigt
   ist die Aufgabe, sobald die Anzeigen-URL eingetragen ist (ADR 0002);
-- die naechsten Kandidaten fuer "Inserat vorbereiten": Lego mit Foto, ohne
-  offenes Listing, hoechster Preisvorschlag zuerst.
+- die naechsten Kandidaten fuer "Inserat vorbereiten": Lego mit Foto
+  und Kiste, ohne offenes Listing, hoechster Preisvorschlag zuerst.
 
-Die Regeln fuer "bereit" und "ohne Foto" spiegelt das Frontend in
+Die Regeln fuer "bereit", "ohne Foto" und "ohne Kiste" spiegelt das Frontend in
 `frontend/src/pages/listingPrep.js` fuer die Filter; beide muessen gleich zaehlen.
 """
 
@@ -23,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.photos import own_photos
+from app.domain.stock_location import location_label
 from app.models.inventory import InventoryItem, InventoryItemType, InventoryStatus
 from app.models.listing import OPEN_LISTING_STATUSES, ListingPlatform, ListingStatus
 from app.services.ka_handover import missing_parts
@@ -46,8 +48,8 @@ def is_running(item) -> bool:
 
 
 def is_ready_to_post(item) -> bool:
-    """Entwurf mit Preis und Foto, noch keine laufende Anzeige."""
-    if item.status != InventoryStatus.HOLDING.value or not has_photo(item) or is_running(item):
+    """Entwurf mit Preis, Foto und Kiste, noch keine laufende Anzeige."""
+    if item.status != InventoryStatus.HOLDING.value or not has_photo(item) or not item.location_box or is_running(item):
         return False
     return any(
         listing.status == ListingStatus.DRAFT.value and (listing.current_price or 0) > 0
@@ -56,11 +58,12 @@ def is_ready_to_post(item) -> bool:
 
 
 def is_candidate(item) -> bool:
-    """Lego im Bestand mit Foto und ohne offenes Listing (kein Entwurf, keine Anzeige)."""
+    """Lego im Bestand mit Foto und Kiste, ohne offenes Listing (kein Entwurf, keine Anzeige)."""
     return (
         item.status == InventoryStatus.HOLDING.value
         and item.item_type == InventoryItemType.LEGO.value
         and has_photo(item)
+        and bool(item.location_box)
         and not any(listing.status in OPEN_LISTING_STATUSES for listing in item.listings)
     )
 
@@ -72,7 +75,7 @@ class Candidate:
     set_name: str
     suggested_price: float
     photo_count: int
-    storage_location: str | None
+    location: str | None
 
 
 def pick_candidates(
@@ -96,7 +99,7 @@ def pick_candidates(
             set_name=item.set_name,
             suggested_price=round(price, 2),
             photo_count=len(own_photos(item)),
-            storage_location=item.storage_location,
+            location=location_label(item),
         )
         for price, item in priced[:limit]
     ]
@@ -135,6 +138,7 @@ def posting_tasks(items, sales_mode: SalesMode = SalesMode.PRIVATE) -> list[Post
 class SalesCockpit:
     lego_holding: int
     lego_without_photo: int
+    without_location: int
     drafts_ready: int
     posting_tasks: list[PostingTask]
     candidates: list[Candidate]
@@ -146,6 +150,7 @@ def build_cockpit(items, rules: PricingRules = DEFAULT_RULES) -> SalesCockpit:
     return SalesCockpit(
         lego_holding=len(lego),
         lego_without_photo=sum(1 for item in lego if not has_photo(item)),
+        without_location=sum(1 for item in holding if not item.location_box),
         drafts_ready=sum(1 for item in holding if is_ready_to_post(item)),
         posting_tasks=posting_tasks(holding, rules.sales_mode),
         candidates=pick_candidates(holding, rules=rules),

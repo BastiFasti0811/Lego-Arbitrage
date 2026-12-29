@@ -107,6 +107,7 @@ async def _add_item(sessions, *, quantity=1, status=InventoryStatus.HOLDING, oth
                 buy_shipping=0.0,
                 buy_date=date(2026, 1, 10),
                 quantity=quantity,
+                location_box="B01",
                 status=status.value,
                 listings=[
                     Listing(

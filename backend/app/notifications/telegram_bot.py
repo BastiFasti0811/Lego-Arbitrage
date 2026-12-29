@@ -396,7 +396,8 @@ def format_listing_pack_header(count: int, unlisted_total: int) -> str:
     if count == 0:
         return (
             "🧱 <b>Inserate der Woche</b>\n\n"
-            f"Kein Posten bereit. Nicht inseriert: {unlisted_total} (ohne Preisvorschlag oder schon vorbereitet)."
+            f"Kein Posten bereit. Nicht inseriert: {unlisted_total} "
+            "(ohne Lagerort, ohne Preisvorschlag oder schon vorbereitet)."
         )
     return (
         f"🧱 <b>{count} Inserate der Woche</b> (nicht inseriert: {unlisted_total})\n\n"
@@ -409,8 +410,8 @@ def format_listing_pack_entry(index: int, count: int, entry) -> str:
     """Ein Posten als HTML-Nachricht, sicher unter Telegrams 4096-Zeichen-Grenze."""
     price_suffix = " VB" if entry.price_type == "VB" else ""
     facts = [f"{entry.price:.0f} €{price_suffix}"]
-    if entry.storage_location:
-        facts.append(f"📦 {html.escape(entry.storage_location)}")
+    if entry.location:
+        facts.append(f"📦 {html.escape(entry.location)}")
     own_count = len(entry.photo_paths) - (1 if entry.has_official_image else 0)
     facts.append(f"{own_count} Fotos" if own_count else "⚠️ keine Fotos")
     if entry.has_official_image:

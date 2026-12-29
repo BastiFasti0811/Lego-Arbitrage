@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
+import LocationFields from "./inventory/LocationFields";
 
 const PHOTO_ICON = "\u{1F4F8}";
 const HINTS_MAX_LENGTH = 500;
@@ -23,7 +24,7 @@ function formatEuro(value) {
 
 // Spaltenlaengen im Backend (app/models/inventory.py). maxLength am Feld
 // greift nur beim Tippen, deshalb kuerzt draftToForm auch KI-Vorschlaege.
-const FIELD_MAX = { set_name: 300, product_group: 100, search_query: 300, storage_location: 200 };
+const FIELD_MAX = { set_name: 300, product_group: 100, search_query: 300 };
 
 function draftToForm(draft) {
   return {
@@ -34,7 +35,8 @@ function draftToForm(draft) {
     search_query: (draft.search_query || "").slice(0, FIELD_MAX.search_query),
     buy_price: "",
     quantity: "1",
-    storage_location: "",
+    location_box: "",
+    location_slot: "",
   };
 }
 
@@ -168,7 +170,8 @@ export default function PhotoFirstModal({ onClose, onCreated }) {
         search_query: form.search_query.trim() || null,
         buy_price: form.buy_price === "" ? null : Number(form.buy_price),
         quantity: parseInt(form.quantity || "1", 10),
-        storage_location: form.storage_location.trim() || null,
+        location_box: form.location_box.trim() || null,
+        location_slot: form.location_slot.trim() || null,
       });
       return api.confirmItem(itemId);
     },
@@ -358,16 +361,8 @@ export default function PhotoFirstModal({ onClose, onCreated }) {
                 />
               </div>
               <div>
-                <label htmlFor="photo-first-storage-location" className="block text-text-muted text-xs mb-1">Lagerort</label>
-                <input
-                  id="photo-first-storage-location"
-                  type="text"
-                  maxLength={FIELD_MAX.storage_location}
-                  placeholder="z. B. Dachboden Kiste 3"
-                  value={review.form.storage_location}
-                  onChange={(e) => updateForm({ storage_location: e.target.value })}
-                  className="w-full bg-bg-primary border border-border rounded-lg px-3 py-2 text-text-primary text-sm"
-                />
+                <span className="block text-text-muted text-xs mb-1">Lagerort</span>
+                <LocationFields box={review.form.location_box} slot={review.form.location_slot} onChange={updateForm} />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>

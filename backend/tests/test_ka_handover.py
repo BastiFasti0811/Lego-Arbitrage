@@ -18,14 +18,17 @@ from app.models.inventory_photo import InventoryPhoto
 from app.models.listing import Listing, ListingStatus
 from app.services.ka_handover import (
     KA_TITLE_MAX,
+    NO_LOCATION,
     NO_PHOTOS,
     build_handover,
     build_zip,
     ka_condition,
     ka_price,
     ka_title,
+    missing_parts,
 )
 from app.services.listing_photos import MAX_PHOTOS, PHOTO_MAX_DIMENSION, export_photos
+from app.services.listing_prepare import ListingPrepareError
 
 KA_URL = "https://www.kleinanzeigen.de/s-anzeige/lego-75192/1234567890-23-1234"
 
@@ -64,6 +67,7 @@ def _draft(db, *, photos=("p0.jpg",), item=None, **listing):
         "condition": "NEW_SEALED",
         "quantity": 1,
         "status": InventoryStatus.HOLDING.value,
+        "location_box": "B01",
     }
     row = InventoryItem(**{**values, **(item or {})})
     db.add(row)
@@ -151,6 +155,13 @@ def test_other_items_use_the_category_of_the_draft(db):
 )
 def test_gaps_are_named_but_do_not_block_the_package(db, kwargs, missing):
     assert build_handover(*_draft(db, **kwargs)).missing == [missing]
+
+
+def test_missing_box_is_named_and_blocks_the_package(db):
+    listing, item = _draft(db, item={"location_box": None})
+    assert missing_parts(listing, item) == [NO_LOCATION] == ["Lagerort fehlt"]
+    with pytest.raises(ListingPrepareError, match="Lagerort fehlt"):
+        build_handover(listing, item)
 
 
 # ── ZIP ──────────────────────────────────────────────────────────────

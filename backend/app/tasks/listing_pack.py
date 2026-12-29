@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
 from app.domain.photos import is_official, own_photos, photos_for_listing
+from app.domain.stock_location import location_label
 from app.models.base import async_session
 from app.models.inventory import InventoryItem, InventoryItemType, InventoryStatus
 from app.models.listing import ListingPlatform, ListingStatus
@@ -45,8 +46,8 @@ class PackEntry:
     price: float
     price_type: str
     text_source: str
+    location: str | None = None
     price_note: str | None = None
-    storage_location: str | None = None
     photo_paths: list[Path] = field(default_factory=list)
     # Das letzte Bild in photo_paths ist das offizielle Set-Bild, kein eigenes Foto.
     has_official_image: bool = False
@@ -66,6 +67,7 @@ def pick_pack_candidates(items, limit: int = PACK_SIZE, rules: PricingRules = DE
         if item.status == InventoryStatus.HOLDING.value
         and item.item_type == InventoryItemType.LEGO.value
         and is_unlisted(item)
+        and item.location_box  # ohne Lagerort lehnt prepare_listing_draft ab
         and draft_price(item, None, None, rules) is not None
     ]
     eligible.sort(
@@ -130,8 +132,8 @@ async def _pack_async() -> dict:
                     price=listing.current_price,
                     price_type=listing.price_type,
                     text_source=prepared.text_source.value,
+                    location=location_label(item),
                     price_note=listing.price_note,
-                    storage_location=item.storage_location,
                     photo_paths=photo_paths,
                     has_official_image=has_official_image,
                 )

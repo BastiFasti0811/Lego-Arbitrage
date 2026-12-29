@@ -1,7 +1,7 @@
-import { LISTING_FILTERS, PHOTO_FILTERS } from "../../pages/listingPrep";
+import { LISTING_FILTERS, LOCATION_FILTERS, PHOTO_FILTERS } from "../../pages/listingPrep";
 
 // Filterleiste des Inventars. Typ und Warengruppe filtert das Backend,
-// Inserat, Foto und Suche die Seite (filterInventory); alle sind kombinierbar.
+// Inserat, Foto, Lagerort und Suche die Seite (filterInventory); alle sind kombinierbar.
 export default function InventoryFilters({
   typeFilter,
   setTypeFilter,
@@ -11,6 +11,8 @@ export default function InventoryFilters({
   setListingFilter,
   photoFilter,
   setPhotoFilter,
+  locationFilter,
+  setLocationFilter,
   search,
   setSearch,
   productGroups,
@@ -72,6 +74,19 @@ export default function InventoryFilters({
           ))}
         </select>
       </div>
+      <div>
+        <label htmlFor="inventory-location-filter" className="block text-text-muted text-xs mb-1">Lagerort</label>
+        <select
+          id="inventory-location-filter"
+          value={locationFilter}
+          onChange={(e) => setLocationFilter(e.target.value)}
+          className="bg-bg-primary border border-border rounded-lg px-3 py-2 text-text-primary text-sm"
+        >
+          {LOCATION_FILTERS.map((f) => (
+            <option key={f.value} value={f.value}>{f.label}</option>
+          ))}
+        </select>
+      </div>
       <div className="flex-1 min-w-[12rem]">
         <label htmlFor="inventory-search" className="block text-text-muted text-xs mb-1">Suche</label>
         <input
@@ -79,7 +94,7 @@ export default function InventoryFilters({
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Setnummer, Name, Lagerort …"
+          placeholder="SKU, Setnummer, Name, Kiste …"
           className="w-full bg-bg-primary border border-border rounded-lg px-3 py-2 text-text-primary text-sm"
         />
       </div>

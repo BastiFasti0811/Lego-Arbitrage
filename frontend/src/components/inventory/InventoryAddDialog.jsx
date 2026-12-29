@@ -1,6 +1,7 @@
 import { api } from "../../api/client";
 import PhotoPicker from "./PhotoPicker";
-import { describeDuplicate, EURO, normalizeLocation } from "./inventoryFormat";
+import LocationFields from "./LocationFields";
+import { describeDuplicate, EURO, locationKey } from "./inventoryFormat";
 
 // Dialog "Set manuell hinzufuegen" mit Dubletten-Hinweis und Fotos.
 // Zustand und Mutationen haelt die Seite (pages/Inventar.jsx).
@@ -19,7 +20,7 @@ export default function InventoryAddDialog({
   setDuplicates,
   duplicateTarget,
   addStorageLocationConflict,
-  enteredStorageLocation,
+  enteredLocation,
   addPhotoEntries,
   appendAddPhotos,
   setAddPhotoEntries,
@@ -98,7 +99,7 @@ export default function InventoryAddDialog({
                       )}
                       {addStorageLocationConflict && (
                         <p id="add-storage-location-conflict" role="status" className="mb-2 text-text-muted">
-                          Dein Lagerort „{enteredStorageLocation}" weicht ab und wird beim Erhöhen nicht übernommen. Liegt das Exemplar woanders, lege es neu an.
+                          Dein Lagerort „{enteredLocation}" weicht ab und wird beim Erhöhen nicht übernommen. Liegt das Exemplar woanders, lege es neu an.
                         </p>
                       )}
                       <div className="flex flex-wrap gap-2">
@@ -111,8 +112,9 @@ export default function InventoryAddDialog({
                             const data = { quantity: (target.quantity || 1) + 1 };
                             // Lagerort nur nachtragen, wenn der vorhandene Posten keinen hat;
                             // einen abweichenden nicht still ueberschreiben.
-                            if (enteredStorageLocation && !normalizeLocation(target.storage_location)) {
-                              data.storage_location = enteredStorageLocation;
+                            if (locationKey(addForm) && !locationKey(target)) {
+                              data.location_box = addForm.location_box;
+                              data.location_slot = addForm.location_slot || null;
                             }
                             editMutation.mutate(
                               {
@@ -189,7 +191,12 @@ export default function InventoryAddDialog({
                 </select>
                 <input type="number" min="1" placeholder="Anzahl" value={addForm.quantity} onChange={(e) => setAddForm({ ...addForm, quantity: e.target.value })} className="w-full bg-bg-primary border border-border rounded-lg px-3 py-2 text-text-primary text-sm font-[family-name:var(--font-mono)]" />
               </div>
-              <input type="text" maxLength={200} aria-label="Lagerort" aria-describedby={addStorageLocationConflict ? "add-storage-location-conflict" : undefined} placeholder="Lagerort, z. B. Dachboden Kiste 3" value={addForm.storage_location} onChange={(e) => setAddForm({ ...addForm, storage_location: e.target.value })} className="w-full bg-bg-primary border border-border rounded-lg px-3 py-2 text-text-primary text-sm" />
+              <LocationFields
+                box={addForm.location_box}
+                slot={addForm.location_slot}
+                describedBy={addStorageLocationConflict ? "add-storage-location-conflict" : undefined}
+                onChange={(patch) => setAddForm({ ...addForm, ...patch })}
+              />
               <textarea value={addForm.notes} onChange={(e) => setAddForm({ ...addForm, notes: e.target.value })} placeholder="Eigene Notizen..." rows={3} className="w-full bg-bg-primary border border-border rounded-lg px-3 py-2 text-text-primary text-sm resize-none" />
             </div>
             <PhotoPicker

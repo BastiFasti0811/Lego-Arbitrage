@@ -6,7 +6,8 @@ stellt ein und traegt die Anzeigen-URL nach (`.../activate`). Dieses Modul ruft
 Kleinanzeigen nicht auf; `CREATE_URL` ist nur ein Link zum Anklicken.
 
 Fehlt etwas (Foto, Zustand) oder passt der Text nicht zum Verkaufsmodus, entsteht
-das Paket trotzdem und nennt die Luecke.
+das Paket trotzdem und nennt die Luecke. Ohne Lagerort gibt es kein Paket
+(`check_item_can_be_listed`), `missing_parts` nennt ihn fuer die Aufgabenliste.
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ _KA_CONDITION = {
 KA_LEGO_CATEGORY = "Familie, Kind & Baby > Spielzeug > LEGO & Duplo"
 
 NO_PHOTOS = "Keine Fotos am Posten hinterlegt"
+NO_LOCATION = "Lagerort fehlt"
 
 
 @dataclass
@@ -90,6 +92,8 @@ def missing_parts(
 ) -> list[str]:
     """Was vor dem Einstellen noch fehlt. Leer = einstellbereit."""
     missing = []
+    if not item.location_box:
+        missing.append(NO_LOCATION)
     if not own_photos(item):
         missing.append(NO_PHOTOS)
     if ka_condition(item.condition) is None:

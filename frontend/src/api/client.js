@@ -16,6 +16,8 @@ const FIELD_LABELS = {
   sell_platform: "Verkaufsplattform",
   condition: "Zustand",
   storage_location: "Lagerort",
+  location_box: "Kiste",
+  location_slot: "Beutel/Fach",
   length_cm: "Länge",
   width_cm: "Breite",
   height_cm: "Höhe",
@@ -247,6 +249,8 @@ export const api = {
   listListings: (itemId) => request(`/inventory/${itemId}/listings`),
   createListing: (itemId, data) => request(`/inventory/${itemId}/listings`, { method: "POST", body: JSON.stringify(data) }),
   // KI-Anzeigentexte (Spec: KI-Anbindung): Entwurf schreiben/neu schreiben lassen.
+  listPicks: () => request("/inventory/picks"),
+  shipInventory: (itemId) => request(`/inventory/${itemId}/ship`, { method: "POST" }),
   prepareListing: (itemId, platform, price) =>
     request(`/inventory/${itemId}/listings/prepare`, { method: "POST", body: JSON.stringify({ platform, price: price ?? null }) }),
   activateListing: (itemId, listingId, data) =>

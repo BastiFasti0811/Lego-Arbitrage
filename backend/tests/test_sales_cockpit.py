@@ -53,6 +53,7 @@ def _item(
     buy_price=50.0,
     listings=(),
     set_number="10001",
+    location_box="B01",
 ):
     item = InventoryItem(
         item_type=item_type,
@@ -65,6 +66,7 @@ def _item(
         condition="NEW_SEALED",
         quantity=1,
         status=status,
+        location_box=location_box,
         current_market_price=market,
         market_price_updated_at=NOW if market is not None else None,
         market_price_basis="CONSENSUS" if market is not None else None,
@@ -211,3 +213,14 @@ async def test_route_returns_cockpit_from_database(session):
     assert response.posting_tasks[0].missing == []
     assert [c.item_id for c in response.candidates] == [top.id]
     assert response.candidates[0].photo_count == 3
+
+
+def test_items_without_box_are_counted_and_neither_ready_nor_candidate(session):
+    item = _item(session, photos=1, market=100.0, location_box=None, set_number="1")
+    draft = _item(session, photos=1, listings=[("DRAFT", 80.0)], location_box=None, set_number="2")
+    _item(session, set_number="3")
+    cockpit = build_cockpit([item, draft])
+    assert cockpit.without_location == 2
+    assert cockpit.drafts_ready == 0
+    assert cockpit.candidates == []
+    assert [(t.item_id, "Lagerort fehlt" in t.missing) for t in cockpit.posting_tasks] == [(draft.id, True)]
