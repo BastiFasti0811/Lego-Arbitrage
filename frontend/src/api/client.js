@@ -16,6 +16,8 @@ const FIELD_LABELS = {
   sell_platform: "Verkaufsplattform",
   condition: "Zustand",
   storage_location: "Lagerort",
+  location_box: "Kiste",
+  location_slot: "Beutel/Fach",
   length_cm: "Länge",
   width_cm: "Breite",
   height_cm: "Höhe",
@@ -241,12 +243,14 @@ export const api = {
   inventoryPhotoUrl: (itemId, photoId) => `${BASE}/inventory/${itemId}/photos/${photoId}`,
   portfolioSummary: () => request("/inventory/summary"),
   goalProgress: () => request("/goals/progress"),
-  // Verkaufs-Cockpit im Inventar-Kopf: ohne Foto, Entwuerfe bereit, Einstell-Auftraege heute, Naechste 3.
+  // Verkaufs-Cockpit im Inventar-Kopf: ohne Foto, Entwuerfe bereit, Aufgaben "Anzeige einstellen", Naechste 3.
   salesCockpit: () => request("/inventory/cockpit"),
   inventoryHistory: () => request("/inventory/history"),
   listListings: (itemId) => request(`/inventory/${itemId}/listings`),
   createListing: (itemId, data) => request(`/inventory/${itemId}/listings`, { method: "POST", body: JSON.stringify(data) }),
   // KI-Anzeigentexte (Spec: KI-Anbindung): Entwurf schreiben/neu schreiben lassen.
+  listPicks: () => request("/inventory/picks"),
+  shipInventory: (itemId) => request(`/inventory/${itemId}/ship`, { method: "POST" }),
   prepareListing: (itemId, platform, price) =>
     request(`/inventory/${itemId}/listings/prepare`, { method: "POST", body: JSON.stringify({ platform, price: price ?? null }) }),
   activateListing: (itemId, listingId, data) =>
@@ -262,13 +266,9 @@ export const api = {
   endListing: (itemId, listingId, confirmEbay = false) =>
     request(`/inventory/${itemId}/listings/${listingId}/end?confirm_ebay=${confirmEbay}`, { method: "POST" }),
   deleteListing: (itemId, listingId) => request(`/inventory/${itemId}/listings/${listingId}`, { method: "DELETE" }),
-  // Kleinanzeigen per Browser (Nachtrag ADR 0002): Auftrag, Freigabe, Abbruch. Kein Loeschen.
-  requestPosting: (itemId, listingId, dryRun) =>
-    request(`/inventory/${itemId}/listings/${listingId}/posting-jobs`, { method: "POST", body: JSON.stringify({ dry_run: !!dryRun }) }),
-  listPostingJobs: (itemId, listingId) => request(`/inventory/${itemId}/listings/${listingId}/posting-jobs`),
-  postingOverview: () => request("/listings/posting-jobs"),
-  approvePosting: (jobId) => request(`/listings/posting-jobs/${jobId}/approve`, { method: "POST" }),
-  cancelPosting: (jobId) => request(`/listings/posting-jobs/${jobId}/cancel`, { method: "POST" }),
+  // Uebergabepaket fuer Kleinanzeigen (ADR 0002): die App bereitet vor, eingestellt wird von Hand.
+  getHandover: (itemId, listingId) => request(`/inventory/${itemId}/listings/${listingId}/handover`),
+  handoverZipUrl: (itemId, listingId) => `${BASE}/inventory/${itemId}/listings/${listingId}/handover.zip`,
   // eBay Sell API (Nachtrag ADR 0002): Status ohne Secrets, Einstellen auf Klick
   ebayStatus: () => request("/listings/ebay/status"),
   publishOnEbay: (itemId, listingId, confirmEbay = false) =>

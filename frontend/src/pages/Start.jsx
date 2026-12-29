@@ -272,7 +272,7 @@ function DashboardSections({ data }) {
               {item.label}
             </Link>
             <p className="text-xs text-text-secondary">
-              {[relativeAge(item.created_at), item.storage_location].filter(Boolean).join(" · ")}
+              {[relativeAge(item.created_at), item.location].filter(Boolean).join(" · ")}
             </p>
           </li>
         ))}

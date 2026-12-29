@@ -1,9 +1,9 @@
 """Eigene Anzeigen (Listings) je Artikel und Plattform — siehe CONTEXT.md.
 
 Nicht verwechseln mit `offers`: Das sind fremde Angebote der Arbitrage-
-Pipeline. Ein Listing ist unsere eigene Anzeige. Kleinanzeigen laut Nachtrag
-zu ADR 0002 auch per Browser (`listing_posting_job.py`), eBay seit dem Nachtrag
-vom 02.11.2026 ueber die Sell API (`app/services/ebay_listing.py`).
+Pipeline. Ein Listing ist unsere eigene Anzeige. Auf Kleinanzeigen stellt ein
+Mensch ein (ADR 0002, Uebergabepaket: `app/services/ka_handover.py`), eBay seit
+dem Nachtrag vom 02.11.2026 ueber die Sell API (`app/services/ebay_listing.py`).
 """
 
 from datetime import date, datetime

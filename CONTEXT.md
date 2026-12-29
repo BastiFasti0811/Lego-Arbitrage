@@ -19,6 +19,15 @@ _Avoid_: Inserat, Anzeige (im Code), Angebot
 **Inserat vorbereiten** (`POST /inventory/{id}/listings/prepare`):
 Der einzige Textweg zum Listing: legt den Entwurf mit KI-Text und Preisvorschlag an oder nimmt den vorhandenen. Fällt die KI aus, steht ein Vorlagentext mit Warnung drin. Nach dem Einstellen von Hand genügt die Anzeigen-URL (`…/activate`), dann ist das Listing ACTIVE mit Datum. Als „inseriert" zählt ein Artikel, sobald eines seiner Listings je ein Einstell-Datum hatte.
 
+**SKU** (`inventory_items.sku`):
+Interne Nummer `L-0042`, aus der Posten-ID beim Anlegen vergeben, danach unveränderlich und nie neu vergeben. Ein abgeteilter Posten bekommt eine eigene. Die eBay-SKU leitet sich davon ab (`L-0042-P-17`). Etiketten: Inventar → „Etiketten" (Druckliste mit Code 39).
+
+**Lagerort** (`location_box`, `location_slot`):
+Kiste (`B03`) und optional Beutel/Fach. Ohne SKU und Kiste kein neues Listing (`check_item_can_be_listed`); laufende Anzeigen bleiben bedienbar. `storage_location` ist der frühere Freitext und nur noch Hinweis, solange die Kiste fehlt.
+
+**Pickzeile** (`pick_requested_at`, `shipped_at`):
+„SKU, Set, Kiste/Fach" im Inventar-Kopf, offen vom Verkauf (eBay-Abgleich oder von Hand) bis „Verschickt". Der Versand gibt den Lagerort frei.
+
 **Offizielles Bild** (`inventory_photos.kind = official`):
 Das Produktbild des Sets aus dem Katalog (Rebrickable), mit Quelle gespeichert, höchstens eines je Artikel (docs/rebrickable.md). Ein Zusatzbild: Es steht hinter allen eigenen Fotos (`kind = own`), kann nicht Titelbild sein und zählt nirgends als Foto des Artikels. Der Anzeigentext weist darauf hin. Bei gebrauchten Artikeln geht es nicht an eBay.
 _Avoid_: Foto (für das offizielle Bild)
@@ -29,8 +38,11 @@ Quelle für Set-Stammdaten (Name, Thema, Jahr, Teile, Minifiguren, Bild). Mit `R
 **eBay-Angebot (API)** (`listings.ebay_sku`, `ebay_offer_id`, `ebay_listing_id`):
 Ein eBay-Listing, das die App über die Sell API eingestellt hat (Nachtrag ADR 0002 vom 02.11.2026, docs/ebay.md). Entsteht nur auf Klick „Auf eBay einstellen" im Entwurf, als Festpreisangebot. Schreibzugriffe gehen nur mit `EBAY_DRY_RUN=false` und nach Bestätigung raus; im Testmodus (Standard) baut und loggt die App nur die Daten. Übernommene Preisvorschläge gehen sofort an eBay; „Beenden" zieht das Angebot zurück und gleicht seine Bestellungen sofort ab. Der Verkaufsabgleich (alle 30 min) markiert auf eBay Verkauftes im Inventar und meldet offene Anzeigen anderer Kanäle; ist ein Posten anderswo verkauft, meldet er das laufende eBay-Angebot, und Sebastian beendet es. Von Hand eingestellte eBay-Anzeigen haben keine SKU und bleiben außen vor.
 
-**Einstell-Auftrag** (`listing_posting_jobs`):
-Der Auftrag, einen Kleinanzeigen-Entwurf per Browser einzustellen (Nachtrag ADR 0002). Durchläuft REQUESTED (wartet auf Freigabe) → APPROVED → IN_PROGRESS → POSTED, als Testlauf DRAFT_SAVED (Formular gefüllt, nicht veröffentlicht). Je Entwurf höchstens ein offener Auftrag. Den Browser fährt der Skill `kleinanzeigen-einstellen`; Löschen ist keine Aktion.
+**Übergabepaket** (`GET /inventory/{id}/listings/{id}/handover` und `…/handover.zip`):
+Alles, was ein Mensch zum Einstellen auf Kleinanzeigen braucht: gekürzter Titel, Text, ganzer Europreis mit VB/Festpreis, Kategorie-Hinweis, Zustand, Direktlink und die aufbereiteten Fotos als ZIP. Fehlt etwas (z. B. Fotos), nennt das Paket die Lücke. Die App ruft Kleinanzeigen dafür nicht auf (ADR 0002).
+
+**Aufgabe „Anzeige einstellen"** (`posting_tasks` in `GET /inventory/cockpit`):
+Jeder Kleinanzeigen-Entwurf eines Postens im Bestand ohne laufende Anzeige. Eine Regel für Cockpit und Startseite: Gelistet wird sie nur auf der Startseite als Aufgabe (`tasks`), das Cockpit zeigt die Zahl und verlinkt dorthin. Erledigt, sobald die Anzeigen-URL eingetragen und das Listing ACTIVE ist.
 
 **Montags-Paket** (`app.tasks.listing_pack`):
 Montags 08:00 bereitet das System fünf nicht inserierte Lego-Artikel als Kleinanzeigen-Entwurf vor (Fotos zuerst, dann höchster Preisvorschlag) und schickt Fotos, Titel und Text per Telegram. Eingestellt wird weiter von Hand (ADR 0002).

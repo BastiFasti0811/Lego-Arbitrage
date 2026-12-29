@@ -4,7 +4,7 @@ Reine Schema-Migration: zwei neue Tabellen, kein Backfill. Die Aufgaben legt der
 Abgleich an. Der laufende Code vor diesem Deploy kennt beide Tabellen nicht.
 
 Revision ID: f5a2d8c3b617
-Revises: e7a1c4f9b260
+Revises: d9b3e6a1f572
 """
 
 import sqlalchemy as sa
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "f5a2d8c3b617"
-down_revision = "e7a1c4f9b260"
+down_revision = "d9b3e6a1f572"
 branch_labels = None
 depends_on = None
 

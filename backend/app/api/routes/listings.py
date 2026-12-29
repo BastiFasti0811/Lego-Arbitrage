@@ -22,7 +22,6 @@ from app.config import settings
 from app.models import get_session
 from app.models.inventory import InventoryItem, InventoryStatus
 from app.models.listing import OPEN_LISTING_STATUSES, Listing, ListingStatus, PriceChangeSource
-from app.models.listing_posting_job import OPEN_POSTING_STATUSES, ListingPostingJob, PostingJobStatus
 from app.security.link_url import OptionalLinkUrl
 from app.services import ebay_listing, ebay_tracking
 from app.services.ebay_api import (
@@ -41,6 +40,7 @@ from app.services.listing_prepare import (
     ListingPrepareError,
     activate_draft,
     apply_text,
+    check_item_can_be_listed,
     draft_price,
     prepare_listing_draft,
     write_text,
@@ -236,11 +236,6 @@ async def _lock_listing(item_id: int, listing_id: int, session: AsyncSession) ->
     return item, listing
 
 
-def _reject_unconfirmed_draft(item: InventoryItem) -> None:
-    if item.status == InventoryStatus.DRAFT.value:
-        raise HTTPException(status_code=400, detail="Entwurf zuerst bestaetigen")
-
-
 # ── eBay Sell API (Nachtrag ADR 0002 vom 02.11.2026) ──────────────────
 
 PHOTO_STORAGE_ROOT = Path(settings.media_root) / "inventory_photos"
@@ -344,7 +339,6 @@ async def refresh_listing_text(item_id: int, listing_id: int, session: AsyncSess
         price = listing.current_price
     if price is None:
         raise HTTPException(status_code=400, detail="Kein Preis ermittelbar — bitte Preis angeben")
-    await _reject_if_posting_job_open(listing, session)
 
     try:
         text = await write_text(
@@ -373,9 +367,10 @@ async def create_listing(item_id: int, data: ListingCreate, session: AsyncSessio
     liesse das ohnehin nicht zu. Titel/Body/platform_category bleiben dabei
     unangetastet. Bei ACTIVE/PAUSED bleibt es bei 400."""
     item = await _get_item(item_id, session)
-    if item.status == InventoryStatus.SOLD.value:
-        raise HTTPException(status_code=400, detail="Verkaufte Artikel lassen sich nicht neu einstellen")
-    _reject_unconfirmed_draft(item)
+    try:
+        check_item_can_be_listed(item)
+    except ListingPrepareError as exc:
+        raise HTTPException(status_code=400, detail=exc.detail) from exc
     platform = data.platform.strip().upper()
     rules = await load_rules(session)
     interval = rules.first_drop_days if data.check_interval_days is None else data.check_interval_days
@@ -474,32 +469,6 @@ async def activate_listing(
     return to_listing_response(listing)
 
 
-async def _reject_if_posting_job_open(listing: Listing, session: AsyncSession) -> None:
-    """Freigegeben ist genau dieser Text zu genau diesem Preis. Wer ihn aendert,
-    bricht den Einstell-Auftrag ab und legt ihn neu an."""
-    if listing.status != ListingStatus.DRAFT.value:
-        return
-    open_job = await session.execute(
-        select(ListingPostingJob.id).where(
-            ListingPostingJob.listing_id == listing.id,
-            ListingPostingJob.status.in_(OPEN_POSTING_STATUSES),
-        )
-    )
-    if open_job.scalar_one_or_none() is not None:
-        raise HTTPException(
-            status_code=409,
-            detail="Für diesen Entwurf läuft ein Einstell-Auftrag — erst abbrechen, dann ändern",
-        )
-
-
-def _changes_posted_fields(listing: Listing, data: ListingUpdate) -> bool:
-    """Aendert der PATCH etwas, das der Einstell-Agent ins Formular schreibt?"""
-    return any(
-        getattr(data, field) is not None and getattr(data, field) != getattr(listing, field)
-        for field in ("title", "body", "current_price", "price_type")
-    )
-
-
 @router.patch("/{item_id}/listings/{listing_id}", response_model=ListingResponse)
 async def update_listing(
     item_id: int,
@@ -534,8 +503,6 @@ async def update_listing(
             raise HTTPException(status_code=400, detail="eBay-Festpreisangebote lassen sich nicht pausieren — beenden")
         listing.status = data.status
 
-    if _changes_posted_fields(listing, data):
-        await _reject_if_posting_job_open(listing, session)
     text_changed = any(
         getattr(data, field) is not None and getattr(data, field) != getattr(listing, field)
         for field in ("title", "body")
@@ -614,24 +581,6 @@ async def delete_listing(item_id: int, listing_id: int, session: AsyncSession = 
     listing = await _get_listing(item_id, listing_id, session)
     if listing.ebay_offer_id and listing.status in (ListingStatus.ACTIVE.value, ListingStatus.PAUSED.value):
         raise HTTPException(status_code=409, detail="Läuft auf eBay — erst beenden, dann löschen")
-    open_jobs = await session.execute(
-        select(ListingPostingJob).where(
-            ListingPostingJob.listing_id == listing.id,
-            ListingPostingJob.status.in_(OPEN_POSTING_STATUSES),
-        )
-    )
-    open_jobs = list(open_jobs.scalars())
-    if any(job.status == PostingJobStatus.IN_PROGRESS.value for job in open_jobs):
-        # Der Agent fuellt gerade das Formular; ohne Zeile koennte er die
-        # fertige Anzeige nirgends mehr eintragen.
-        raise HTTPException(status_code=409, detail="Der Agent stellt diesen Entwurf gerade ein")
-    # Wartende Auftraege enden mit dem Listing. Die Zeilen bleiben als Historie
-    # (listing_id wird NULL) und zaehlen weiter fuers Tageslimit.
-    now = datetime.now(UTC)
-    for job in open_jobs:
-        job.status = PostingJobStatus.CANCELLED.value
-        job.finished_at = now
-        job.error = "Listing gelöscht"
     await session.delete(listing)
     await session.commit()
     return {"status": "deleted", "id": listing_id}

@@ -98,7 +98,7 @@ it("zeigt Käufernachrichten nur an, ohne Antwortmöglichkeit", async () => {
 it("zeigt neue Posten, aktive Anzeigen und Fehler", async () => {
   api.dashboard.mockResolvedValue({
     ...empty,
-    new_items: [{ item_id: 3, label: "Kran", created_at: new Date().toISOString(), storage_location: "Kiste 1" }],
+    new_items: [{ item_id: 3, label: "Kran", created_at: new Date().toISOString(), location: "B01" }],
     active_listings: [
       { listing_id: 12, item_id: 7, label: "Radio", platform: "EBAY", status: "ACTIVE", price: 99, url: null, days_online: 1, sold: true },
     ],

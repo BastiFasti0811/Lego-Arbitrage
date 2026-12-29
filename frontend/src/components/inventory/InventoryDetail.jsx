@@ -1,5 +1,6 @@
 import OfficialImageButton from "./OfficialImageButton";
 import PhotoPicker from "./PhotoPicker";
+import LocationFields from "./LocationFields";
 import { EURO, SELL_PLATFORM_QUICK_PICKS } from "./inventoryFormat";
 
 // Dialoge zu einem Posten: Verkauft markieren und Bearbeiten (mit Fotos).
@@ -90,7 +91,7 @@ export default function InventoryDetail({
     <div className="fixed inset-0 z-50 flex items-start justify-center md:items-center bg-black/60 backdrop-blur-sm overflow-y-auto p-4">
       <div className="bg-bg-card border border-border rounded-xl p-6 w-full max-w-2xl my-6">
         <h2 className="text-text-primary text-lg font-bold mb-2">Set bearbeiten</h2>
-        <p className="text-lego-yellow font-[family-name:var(--font-mono)] text-sm mb-4">{editModal.set_number ?? editModal.product_group}</p>
+        <p className="text-lego-yellow font-[family-name:var(--font-mono)] text-sm mb-4">{[editModal.sku, editModal.set_number ?? editModal.product_group].filter(Boolean).join(" · ")}</p>
         <form onSubmit={handleEdit} className="space-y-4">
           <div className="grid md:grid-cols-2 gap-4">
             <div className="space-y-3">
@@ -141,7 +142,12 @@ export default function InventoryDetail({
                 </select>
                 <input type="number" min="1" value={editForm.quantity} onChange={(e) => setEditForm({ ...editForm, quantity: e.target.value })} className="w-full bg-bg-primary border border-border rounded-lg px-3 py-2 text-text-primary text-sm font-[family-name:var(--font-mono)]" />
               </div>
-              <input type="text" maxLength={200} aria-label="Lagerort" value={editForm.storage_location} onChange={(e) => setEditForm({ ...editForm, storage_location: e.target.value })} placeholder="Lagerort, z. B. Dachboden Kiste 3" className="w-full bg-bg-primary border border-border rounded-lg px-3 py-2 text-text-primary text-sm" />
+              <LocationFields
+                box={editForm.location_box}
+                slot={editForm.location_slot}
+                legacy={editModal.storage_location}
+                onChange={(patch) => setEditForm({ ...editForm, ...patch })}
+              />
               <textarea value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} placeholder="Eigene Notizen..." rows={3} className="w-full bg-bg-primary border border-border rounded-lg px-3 py-2 text-text-primary text-sm resize-none" />
             </div>
             <PhotoPicker

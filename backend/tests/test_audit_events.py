@@ -48,7 +48,14 @@ async def _events(sessions) -> list[AuditEvent]:
 
 async def _add_radio(client) -> int:
     response = await client.post(
-        "/inventory/", json={"item_type": "GENERIC", "set_name": "Radio", "buy_price": 20, "buy_date": "2026-01-10"}
+        "/inventory/",
+        json={
+            "item_type": "GENERIC",
+            "set_name": "Radio",
+            "buy_price": 20,
+            "buy_date": "2026-01-10",
+            "location_box": "B01",
+        },
     )
     assert response.status_code == 200, response.text
     return response.json()["id"]
@@ -67,7 +74,7 @@ async def test_clicks_in_the_app_are_logged_as_human_with_before_and_after(sessi
     item_id = await _add_radio(client)
     listing_id = await _add_listing(client, item_id)
     path = f"/inventory/{item_id}"
-    assert (await client.patch(path, json={"storage_location": "Kiste 3"})).status_code == 200
+    assert (await client.patch(path, json={"location_box": "Kiste 3"})).status_code == 200
     changed = await client.patch(f"{path}/listings/{listing_id}", json={"current_price": 90})
     assert changed.status_code == 200, changed.text
     assert (await client.post(f"{path}/sell", json={"sell_price": 85, "sell_platform": "eBay"})).status_code == 200
@@ -87,7 +94,7 @@ async def test_clicks_in_the_app_are_logged_as_human_with_before_and_after(sessi
     ]
     created, _listed, moved, repriced, sold, ended = events
     assert created.before is None and created.after["buy_date"] == "2026-01-10"
-    assert (moved.before, moved.after) == ({"storage_location": None}, {"storage_location": "Kiste 3"})
+    assert (moved.before, moved.after) == ({"location_box": "B01"}, {"location_box": "B03"})
     assert (repriced.before, repriced.after) == ({"current_price": 100}, {"current_price": 90})
     assert sold.before["status"] == "HOLDING"
     assert (sold.after["status"], sold.after["sell_price"]) == ("SOLD", 85)

@@ -185,7 +185,10 @@ async def client(sessions, monkeypatch):
 
 
 async def _item(sessions, *, listing=False, **fields) -> int:
-    values = {"item_type": "LEGO", "set_number": "10000", "set_name": "Testset", "quantity": 1, **fields}
+    values = {
+        "item_type": "LEGO", "set_number": "10000", "set_name": "Testset", "quantity": 1,
+        "location_box": "B01", **fields,
+    }
     async with sessions() as session:
         item = InventoryItem(
             buy_price=50.0, buy_date=date(2026, 1, 10), status=InventoryStatus.HOLDING.value, **values

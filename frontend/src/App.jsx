@@ -12,6 +12,7 @@ const DealChecker = lazy(() => import("./pages/DealChecker"));
 const Inventar = lazy(() => import("./pages/Inventar"));
 const Anpassungen = lazy(() => import("./pages/Anpassungen"));
 const ValuationLog = lazy(() => import("./pages/ValuationLog"));
+const Etiketten = lazy(() => import("./pages/Etiketten"));
 const History = lazy(() => import("./pages/History"));
 const Versand = lazy(() => import("./pages/Versand"));
 const Settings = lazy(() => import("./pages/Settings"));
@@ -67,6 +68,8 @@ export default function App() {
         >
           <Routes>
             <Route path="/login" element={<Login />} />
+            {/* Druckansicht ohne App-Rahmen */}
+            <Route path="/etiketten" element={<AuthGuard><Etiketten /></AuthGuard>} />
             <Route
               element={
                 <AuthGuard>

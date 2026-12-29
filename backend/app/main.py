@@ -21,8 +21,9 @@ from app.api.routes import (
     goals,
     google_photos,
     inventory,
+    ka_handover,
     listings,
-    posting_jobs,
+    picks,
     remote_scan,
     scout,
     sets,
@@ -160,12 +161,12 @@ app.include_router(feedback.router, prefix="/api/feedback", tags=["Feedback"])
 app.include_router(inventory.router, prefix="/api/inventory", tags=["Inventory"])
 app.include_router(cockpit.router, prefix="/api/inventory", tags=["Inventory"])
 app.include_router(dashboard.router, prefix="/api", tags=["Dashboard"])
+app.include_router(picks.router, prefix="/api/inventory", tags=["Inventory"])
 app.include_router(goals.router, prefix="/api/goals", tags=["Goals"])
 app.include_router(google_photos.router, prefix="/api/google-photos", tags=["Google Fotos"])
 app.include_router(listings.router, prefix="/api/inventory", tags=["Listings"])
 app.include_router(listings.overview_router, prefix="/api/listings", tags=["Listings"])
-app.include_router(posting_jobs.router, prefix="/api/inventory", tags=["Listings"])
-app.include_router(posting_jobs.jobs_router, prefix="/api/listings/posting-jobs", tags=["Listings"])
+app.include_router(ka_handover.router, prefix="/api/inventory", tags=["Listings"])
 app.include_router(settings_routes.router, prefix="/api/settings", tags=["Settings"])
 app.include_router(shipping.router, prefix="/api/shipping", tags=["Shipping"])
 app.include_router(system.router, prefix="/api/system", tags=["System"])

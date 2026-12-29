@@ -123,7 +123,28 @@ _EXCLUDABLE = (
     r"|r(?:ü|ue)cknahme|r(?:ü|ue)ckgabe|umtausch)"
 )
 # Bis zum Satzende. Ein Punkt ohne Leerzeichen danach und ein Einschub in Kommas zaehlen zum Satz.
-_GAP = r"(?:[^.,;!?\n]|\.(?!\s)|,[^.,;!?\n]*,){0,60}?"
+_GAP_STEP = r"(?:[^.,;!?\n]|\.(?!\s)|,[^.,;!?\n]*,)"
+_GAP = rf"{_GAP_STEP}{{0,60}}?"
+# "Garantie inkl. Versand ins Ausland ausgeschlossen" schliesst den Versand aus, nicht die Garantie.
+# Bewusst eng: Mit Verb ("ist ausgeschlossen"), ohne Zielort ("Versand nach Zahlungseingang") oder mit
+# anderem Zusatz ("inkl. Versandkosten") bleibt es gesperrt. Ein fehlendes Land sperrt nur.
+_ABROAD = (
+    r"(?:(?:\w+-)?ausland|(?:ö|oe)sterreich|frankreich|italien|spanien|polen|belgien|d(?:ä|ae)nemark|(?:ü|ue)bersee)"
+)
+# Eine Liste fuer die Ausnahme und fuer den Umbruch in `_unwrapped`.
+_VERB = (
+    r"\b(?:ist|sind|sei|seien|war|waren|wird|werden|wurde|wurden|worden|bleibt|bleiben|gilt|gelten"
+    r"|hab|habe|haben|habt|hat|hatte|hatten)\b"
+)
+# "entfällt" schliesst selbst aus und hebt die Ausnahme deshalb auch ohne anderes Verb auf (#100).
+_DROPPED = r"entf(?:ä|ae)llt|entfallen"
+_DELIVERY = (
+    rf"\b(?:inkl|einschl|zzgl)\.?\s*(?:versand\s+(?:ins|nach)\s+{_ABROAD}|auslandsversand|selbstabholung)\b"
+    rf"(?![^.,;!?\n]{{0,60}}(?:{_VERB}|\b(?:{_DROPPED})\b))"
+)
+_EXCLUDED = rf"(?<!nicht )\b(?:ausgeschlossen|ausgenommen|{_DROPPED})\b"
+_REFUSED = r"\bnicht\s+(?:m(?:ö|oe)glich|gew(?:ä|ae)hrt|(?:ü|ue)bernommen|gegeben|angeboten)\b"
+_GAP_TO_EXCLUSION = rf"(?:(?!{_DELIVERY}){_GAP_STEP}){{0,60}}?"
 # Woerter, nach denen der Satz weitergeht, in jeder Schreibweise ("Gesetzliche", "ODER").
 _LINK = (
     r"(?:\w+(?:lich|ig)e[mnrs]?|(?:jed|weiter|ander|solch|irgendein|irgendwelch)e[mnrs]?"
@@ -144,8 +165,11 @@ _PRIVATE_HINT = re.compile(
             rf"\bausschlu(?:ss|ß){_GAP}{_EXCLUDABLE}",
             rf"\bausgeschlossen\s*(?:ist|sind|:){_GAP}{_EXCLUDABLE}",
             rf"{_EXCLUDABLE}s?ausschlu(?:ss|ß)",
-            rf"{_EXCLUDABLE}{_GAP}(?<!nicht )\b(?:ausgeschlossen|ausgenommen|entf(?:ä|ae)llt|entfallen)\b",
-            rf"{_EXCLUDABLE}{_GAP}\bnicht\s+(?:m(?:ö|oe)glich|gew(?:ä|ae)hrt|(?:ü|ue)bernommen|gegeben|angeboten)\b",
+            rf"{_EXCLUDABLE}{_GAP_TO_EXCLUSION}{_EXCLUDED}",
+            rf"{_EXCLUDABLE}{_GAP_TO_EXCLUSION}{_REFUSED}",
+            # Mit Verb im Satz zaehlt der Lieferzusatz nicht, ob das Verb vor oder hinter ihm steht (#97).
+            rf"{_EXCLUDABLE}{_GAP}{_VERB}{_GAP}(?:{_EXCLUDED}|{_REFUSED})",
+            rf"{_VERB}{_GAP}{_EXCLUDABLE}{_GAP}(?:{_EXCLUDED}|{_REFUSED})",
             rf"\bschlie(?:ß|ss)e\w*\b{_GAP}{_EXCLUDABLE}{_GAP}\baus\b",
             rf"{_EXCLUDABLE}{_GAP}\bschlie(?:ß|ss)e\w*\b{_GAP}\baus\b",
         )
@@ -158,6 +182,7 @@ _ABBREVIATION = (
     r"|nr|abs|[^\W\d_])|(?:usw|etc)(?=\.\s+(?-i:[a-zäöüß])))\.(?=\s|\Z)"
 )
 _ABBREVIATION_DOT = re.compile(_ABBREVIATION, re.IGNORECASE)
+_STARTS_WITH_VERB = re.compile(rf"{_VERB}\s", re.IGNORECASE)
 _OPEN_END = re.compile(rf"(?:\b(?:{_LINK}|ist|sind)|{_ABBREVIATION})\Z", re.IGNORECASE)
 _COMMERCIAL_LINE = re.compile(rf"^{COMMERCIAL_LABEL}\b", re.MULTILINE)
 
@@ -171,16 +196,19 @@ def _unwrapped(text: str) -> str:
 
     Ein Umbruch trennt nur dann keinen Satz, wenn die Zeile davor offen endet ("jeglicher") oder
     die naechste klein weitergeht. Wer alles klein schreibt, beginnt auch neue Saetze klein; dort
-    zaehlt nur ein Verb, das allein keinen Satz beginnt."""
+    zaehlt nur ein Verb aus `_VERB`. Manche davon koennen auch einen Satz beginnen ("Habe ..."):
+    Dann wird zu viel verbunden, was eher sperrt als freigibt."""
     lines: list[str] = []
     previous, capitalized = "", False
     for line in map(str.strip, text.splitlines()):
-        continues = line.startswith(("ist ", "sind ", "wird ", "werden ")) or (capitalized and line[:1].islower())
+        continues = bool(_STARTS_WITH_VERB.match(line)) or (capitalized and line[:1].islower())
         if previous and line and (continues or _OPEN_END.search(previous)):
             lines[-1] += f" {line}"
         else:
             lines.append(line)
-            capitalized = next((char for char in line if char.isalpha()), "").isupper()
+            capitalized = False
+        # Auch eine angehaengte Zeile zaehlt: Sonst bliebe nach "Habe ..." die naechste Zeile getrennt.
+        capitalized = capitalized or next((char for char in line if char.isalpha()), "").isupper()
         previous = line
     return _ABBREVIATION_DOT.sub(r"\1", "\n".join(lines))
 

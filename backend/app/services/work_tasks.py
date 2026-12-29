@@ -15,7 +15,6 @@ from datetime import UTC, date, datetime, time, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.photos import own_photos
 from app.models.audit_event import AuditEntity
 from app.models.base import Actor
 from app.models.inventory import InventoryItem, InventoryStatus
@@ -23,6 +22,9 @@ from app.models.listing import ListingPlatform, ListingStatus
 from app.models.work_task import ReviewResolution, TaskKind, TaskStatus, WorkTask
 from app.services.listing_check import item_label
 from app.services.listing_rules import as_utc
+from app.services.pricing_rules import load_rules
+from app.services.sales_cockpit import posting_tasks
+from app.services.sales_mode import SalesMode
 
 REVIEW_AFTER_DAYS = 90
 RUNNING = (ListingStatus.ACTIVE.value, ListingStatus.PAUSED.value)
@@ -31,7 +33,7 @@ MANUAL_KINDS = (TaskKind.PRUEFUNG_90D.value, TaskKind.NACHRICHT_ANSEHEN.value)
 PRIORITY_DOUBLE_SALE = 1  # verkauft, aber anderswo noch zu kaufen
 PRIORITY_PRICE = 2
 PRIORITY_NORMAL = 3
-PRIORITY_INCOMPLETE = 4  # Entwurf, dem noch Foto oder Preis fehlt
+PRIORITY_INCOMPLETE = 4  # Entwurf, dem noch etwas fehlt (ka_handover.missing_parts)
 
 _LOCK_KEY = 5_000_050  # pg_advisory_xact_lock, nur fuer diese Tabelle
 
@@ -101,8 +103,10 @@ def _tasks_for_sold(item) -> list[TaskSpec]:
     ]
 
 
-def _tasks_for_holding(item, now: datetime, answered_at: datetime | None) -> list[TaskSpec]:
+def _tasks_for_holding(item, now: datetime, answered_at: datetime | None, sales_mode: SalesMode) -> list[TaskSpec]:
     specs = []
+    # Dieselbe Regel wie im Verkaufs-Cockpit: kein Einstellen neben einer laufenden Anzeige.
+    to_post = {task.listing_id: task for task in posting_tasks([item], sales_mode)}
     for listing in item.listings:
         if listing.status == ListingStatus.ACTIVE.value and listing.suggested_price is not None:
             specs.append(
@@ -117,10 +121,8 @@ def _tasks_for_holding(item, now: datetime, answered_at: datetime | None) -> lis
                     reason=listing.suggestion_reason,
                 )
             )
-        elif listing.status == ListingStatus.DRAFT.value and listing.platform == ListingPlatform.KLEINANZEIGEN.value:
-            missing = [
-                name for name, there in (("Foto", own_photos(item)), ("Preis", listing.current_price)) if not there
-            ]
+        elif listing.id in to_post:
+            missing = to_post[listing.id].missing
             priority = PRIORITY_INCOMPLETE if missing else PRIORITY_NORMAL
             specs.append(_listing_spec(TaskKind.KLEINANZEIGEN_EINSTELLEN, item, listing, priority, missing=missing))
 
@@ -136,7 +138,9 @@ def _tasks_for_holding(item, now: datetime, answered_at: datetime | None) -> lis
     return specs
 
 
-def plan_tasks(items, now: datetime, answers: dict[int, WorkTask]) -> dict[tuple, TaskSpec]:
+def plan_tasks(
+    items, now: datetime, answers: dict[int, WorkTask], sales_mode: SalesMode = SalesMode.PRIVATE
+) -> dict[tuple, TaskSpec]:
     """Sollstand der abgeleiteten Aufgaben. `answers`: letzte beantwortete Pruefung je Artikel."""
     specs: list[TaskSpec] = []
     for item in items:
@@ -144,7 +148,7 @@ def plan_tasks(items, now: datetime, answers: dict[int, WorkTask]) -> dict[tuple
             specs += _tasks_for_sold(item)
         elif item.status == InventoryStatus.HOLDING.value:
             answer = answers.get(item.id)
-            specs += _tasks_for_holding(item, now, answer.closed_at if answer else None)
+            specs += _tasks_for_holding(item, now, answer.closed_at if answer else None, sales_mode)
     return {spec.key: spec for spec in specs}
 
 
@@ -195,7 +199,7 @@ async def sync_tasks(session: AsyncSession, now: datetime) -> SyncResult:
     Abgleich mit altem Stand, was der vorige gerade angelegt hat."""
     await lock_tasks(session)
     result = SyncResult(items=await load_items(session), answers=await _load_answers(session))
-    wanted = plan_tasks(result.items, now, result.answers)
+    wanted = plan_tasks(result.items, now, result.answers, (await load_rules(session)).sales_mode)
     rows = await session.execute(select(WorkTask).where(WorkTask.status == TaskStatus.OPEN.value))
     for task in rows.scalars():
         spec = wanted.pop((task.kind, task.entity_type, task.entity_id), None)
@@ -225,7 +229,9 @@ async def sync_tasks(session: AsyncSession, now: datetime) -> SyncResult:
         result.open_tasks.append(task)
         result.opened += 1
     await session.flush()
-    result.open_tasks.sort(key=lambda t: (as_utc(t.due_at) > now, t.priority, as_utc(t.due_at), t.id))
+    result.open_tasks.sort(
+        key=lambda t: (as_utc(t.due_at) > now, t.priority, as_utc(t.due_at), -(t.payload.get("price") or 0), t.id)
+    )
     return result
 
 

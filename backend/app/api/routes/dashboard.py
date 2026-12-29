@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.stock_location import location_label
 from app.models import get_session
 from app.models.inventory import InventoryStatus
 from app.models.work_task import ReviewResolution, TaskKind, WorkTask
@@ -48,7 +49,7 @@ class NewItemResponse(BaseModel):
     item_id: int
     label: str
     created_at: datetime
-    storage_location: str | None
+    location: str | None  # Kiste/Fach, sonst der alte Freitext
 
 
 class ActiveListingResponse(BaseModel):
@@ -134,7 +135,7 @@ def build_dashboard(synced: SyncResult, now: datetime) -> DashboardResponse:
             item_id=item.id,
             label=item_label(item),
             created_at=as_utc(item.created_at),
-            storage_location=item.storage_location,
+            location=location_label(item) or item.storage_location,
         )
         for item in items
         if item.status == InventoryStatus.HOLDING.value and as_utc(item.created_at) >= new_since

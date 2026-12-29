@@ -123,13 +123,32 @@ async def test_sold_elsewhere_asks_to_end_the_ebay_offer(sessions):
 
 async def test_kleinanzeigen_draft_becomes_a_task_that_names_what_is_missing(sessions):
     draft = {"status": "DRAFT", "listed_days_ago": None}
-    await _add(sessions, _listing(**draft), photo=True)
-    await _add(sessions, _listing(**draft, current_price=None))
+    text_there = {"title": "Radio", "body": "Radio, gebraucht und funktionsfähig. Abholung oder Versand."}
+    await _add(sessions, _listing(**draft, **text_there), photo=True, location_box="B01")
+    await _add(sessions, _listing(**draft, **text_there, current_price=None))
     await _add(sessions, _listing("EBAY", **draft), photo=True)  # stellt die App selbst ein
 
     ready, incomplete = await _tasks(sessions)
     assert (ready.kind, ready.payload["missing"], ready.priority) == ("kleinanzeigen_einstellen", [], 3)
-    assert (incomplete.payload["missing"], incomplete.priority) == (["Foto", "Preis"], 4)
+    assert (incomplete.payload["missing"], incomplete.priority) == (
+        ["Lagerort fehlt", "Keine Fotos am Posten hinterlegt", "Preis fehlt"],
+        4,
+    )
+
+
+async def test_no_posting_task_next_to_a_running_ad(sessions):
+    """Dieselbe Regel wie im Verkaufs-Cockpit."""
+    draft = _listing(status="DRAFT", listed_days_ago=None)
+    await _add(sessions, draft, _listing("EBAY"), photo=True, location_box="B01")
+    assert await _tasks(sessions) == []
+
+
+async def test_ready_drafts_with_the_highest_price_come_first(sessions, client):
+    draft = {"status": "DRAFT", "listed_days_ago": None}
+    for price in (50.0, 200.0, 100.0):
+        await _add(sessions, _listing(**draft, current_price=price))
+    tasks = (await client.get("/api/dashboard")).json()["tasks"]
+    assert [t["payload"]["price"] for t in tasks] == [200.0, 100.0, 50.0]
 
 
 async def test_price_suggestion_is_one_task_that_follows_the_snooze(sessions):
@@ -204,7 +223,7 @@ def test_review_date_without_timezone_from_sqlite():
 
 async def test_dashboard_shows_tasks_new_items_and_active_listings(sessions, client):
     sold = await _add(sessions, _listing(listed_days_ago=3), status="SOLD", sell_platform="eBay")
-    draft = await _add(sessions, _listing(status="DRAFT", listed_days_ago=None), storage_location="Kiste 1")
+    draft = await _add(sessions, _listing(status="DRAFT", listed_days_ago=None), location_box="B01", location_slot="2")
     old = await _add(sessions, _listing("EBAY", "PAUSED", listed_days_ago=20))
     await _change(sessions, InventoryItem, old, created_at=datetime.now(UTC) - timedelta(days=15))
 
@@ -214,7 +233,7 @@ async def test_dashboard_shows_tasks_new_items_and_active_listings(sessions, cli
         ("kleinanzeigen_entfernen", sold, True),
         ("kleinanzeigen_einstellen", draft, True),
     ]
-    assert [(i["item_id"], i["storage_location"]) for i in body["new_items"]] == [(draft, "Kiste 1")]
+    assert [(i["item_id"], i["location"]) for i in body["new_items"]] == [(draft, "B01/2")]
     assert [(x["item_id"], x["status"], x["sold"]) for x in body["active_listings"]] == [
         (old, "PAUSED", False),
         (sold, "ACTIVE", True),
