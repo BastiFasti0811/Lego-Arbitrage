@@ -87,6 +87,7 @@ export default function Versand() {
         <p className="text-sm text-text-secondary">
           Privatkundenpreise im Inland, online bezahlt, Abgabe im Shop. Empfohlen werden DHL und die zwei
           günstigsten anderen Anbieter, mit Zustellung an die Haustür, Sendungsverfolgung und Haftung.
+          Kleinanzeigen-Versand steht getrennt darunter: Bei „Sicher bezahlen“ zahlt ihn der Käufer.
         </p>
       </header>
 

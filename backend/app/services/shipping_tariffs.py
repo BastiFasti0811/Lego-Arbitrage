@@ -1,4 +1,4 @@
-"""Preistabelle DHL, Hermes, DPD, GLS (#52): Vorgabe und bearbeiteter Stand.
+"""Preistabelle DHL, Hermes, DPD, GLS (#52) und Kleinanzeigen-Versand (#38).
 
 Alle Preise am 25.12.2026 von den Anbieterseiten abgelesen: Inland, Privatkunde,
 online bezahlt, Abgabe im Shop (keine Abholung, Ausnahme: Hermes XL). Einzelheiten und Annahmen:
@@ -15,7 +15,7 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.shipping import Carrier, Delivery, Tariff
+from app.domain.shipping import Carrier, Channel, Delivery, Tariff
 from app.models.settings import AppSetting
 
 logger = structlog.get_logger()
@@ -28,6 +28,11 @@ DHL_2027_URL = "https://www.deutschepost.de/de/a/aenderungen2027.html"
 HERMES_URL = "https://www.myhermes.de/preise/paeckchen-paket/"
 DPD_URL = "https://www.dpd.com/de/de/versenden/preise/"
 GLS_URL = "https://www.gls-pakete.de/privat-versenden/preisuebersicht"
+KLEINANZEIGEN_URL = (
+    "https://hilfe.kleinanzeigen.de/hc/de/articles/"
+    "17212925050780-Wie-viel-kostet-die-Lieferung-und-was-sind-die-Lieferzeiten-bei-Sicher-bezahlen"
+)
+KLEINANZEIGEN_CHECKED_ON = date(2026, 12, 30)
 
 _START_UNKNOWN = "Die Anbieterseite nennt keinen Gültigkeitsbeginn; eingetragen ist der Abruftag."
 _BNETZA = "Laut Deutscher Post vorbehaltlich der Genehmigung durch die Bundesnetzagentur."
@@ -88,6 +93,29 @@ def _gls(name: str, delivery: Delivery, price: float, size_sum: float | None) ->
     )
 
 
+_KA_NOTE = (
+    "Label über Kleinanzeigen („Sicher bezahlen“), Versand zahlt der Käufer. Haftung wie beim Direktversand "
+    f"angenommen, die Hilfe-Seite nennt sie nicht. {_START_UNKNOWN}"
+)
+
+
+def _ka_dhl(name: str, price: float, weight: float, size: dict) -> Tariff:
+    return Tariff(
+        carrier=Carrier.DHL, channel=Channel.KLEINANZEIGEN, name=name, delivery=Delivery.HOME, price_eur=price,
+        max_weight_kg=weight, **size, tracked=True, liability_eur=500, valid_from=KLEINANZEIGEN_CHECKED_ON,
+        source_url=KLEINANZEIGEN_URL, checked_on=KLEINANZEIGEN_CHECKED_ON, note=_KA_NOTE,
+    )
+
+
+def _ka_hermes(name: str, delivery: Delivery, price: float, size_sum: float, *, liability: float = 500) -> Tariff:
+    return Tariff(
+        carrier=Carrier.HERMES, channel=Channel.KLEINANZEIGEN, name=name, delivery=delivery, price_eur=price,
+        max_weight_kg=25, max_longest_plus_shortest_cm=size_sum, tracked=True, liability_eur=liability,
+        valid_from=KLEINANZEIGEN_CHECKED_ON, source_url=KLEINANZEIGEN_URL, checked_on=KLEINANZEIGEN_CHECKED_ON,
+        note=_KA_NOTE,
+    )
+
+
 _HOME, _SHOP = Delivery.HOME, Delivery.SHOP
 
 DEFAULT_TARIFFS: tuple[Tariff, ...] = (
@@ -139,6 +167,21 @@ DEFAULT_TARIFFS: tuple[Tariff, ...] = (
     _gls("M", _SHOP, 5.59, 70),
     _gls("L", _SHOP, 10.00, 90),
     _gls("XL", _SHOP, 25.99, None),
+    # Kleinanzeigen: DHL nur Pakete; die Sternchen-Fussnote bei M und L lesen wir
+    # wie bei DHL selbst als Gurtmass 300 cm. Hermes an die Haustuer: Online-Preis,
+    # denn das Label entsteht online in Kleinanzeigen.
+    _ka_dhl("Paket S", 6.19, 2, _MEDIUM),
+    _ka_dhl("Paket M", 7.69, 5, _LARGE),
+    _ka_dhl("Paket L", 10.49, 10, _LARGE),
+    _ka_dhl("Paket XL", 18.99, 31.5, _HEAVY),
+    _ka_hermes("Päckchen", _SHOP, 3.70, 37, liability=50),
+    _ka_hermes("S-Paket", _SHOP, 4.50, 50),
+    _ka_hermes("M-Paket", _SHOP, 5.90, 80),
+    _ka_hermes("L-Paket", _SHOP, 9.90, 120),
+    _ka_hermes("Päckchen", _HOME, 4.89, 37, liability=50),
+    _ka_hermes("S-Paket", _HOME, 5.49, 50),
+    _ka_hermes("M-Paket", _HOME, 6.99, 80),
+    _ka_hermes("L-Paket", _HOME, 10.99, 120),
 )
 
 _TABLE = TypeAdapter(list[Tariff])

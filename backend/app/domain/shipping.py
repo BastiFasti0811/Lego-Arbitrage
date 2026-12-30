@@ -32,6 +32,14 @@ class Carrier(StrEnum):
     GLS = "GLS"
 
 
+class Channel(StrEnum):
+    """Wo das Label entsteht. Ueber Kleinanzeigen („Sicher bezahlen“) zahlt der
+    Kaeufer den Versand, der Preis gehoert in den Anzeigentext, nicht in die Marge."""
+
+    DIRECT = "DIRECT"  # beim Anbieter selbst
+    KLEINANZEIGEN = "KLEINANZEIGEN"  # Versandlabel ueber Kleinanzeigen
+
+
 class Delivery(StrEnum):
     HOME = "HOME"  # an die Haustuer
     SHOP = "SHOP"  # an Paketshop oder Packstation
@@ -53,6 +61,7 @@ class Tariff(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     carrier: Carrier
+    channel: Channel = Channel.DIRECT
     name: Annotated[str, Field(max_length=60), AfterValidator(_not_blank)]
     delivery: Delivery
     price_eur: _Positive
@@ -136,11 +145,14 @@ def parse_dimensions(text: str | None) -> tuple[float, float, float] | None:
 
 @dataclass(frozen=True)
 class Comparison:
-    options: list[Tariff]  # passend, guenstigste zuerst
+    options: list[Tariff]  # passend, guenstigste zuerst, nur Direktversand
     recommended: list[Tariff]  # DHL plus die zwei guenstigsten anderen, guenstigste zuerst
     unavailable: dict[Carrier, str] = field(default_factory=dict)  # Anbieter ohne passende Klasse, mit Grund
     # Der Artikel ist mehr wert als die Haftung jeder Empfehlung.
     liability_short: bool = False
+    # Passende Klassen ueber Kleinanzeigen, guenstigste zuerst. Zahlt der Kaeufer,
+    # deshalb weder in der Empfehlung noch in `cost`.
+    kleinanzeigen: list[Tariff] = field(default_factory=list)
 
     @property
     def cost(self) -> float | None:
@@ -159,6 +171,7 @@ def _without_dominated(tariffs: list[Tariff]) -> list[Tariff]:
     for tariff in sorted(tariffs, key=_price_order):
         dominated = any(
             other.carrier == tariff.carrier
+            and other.channel == tariff.channel
             and other.delivery == tariff.delivery
             and other.tracked >= tariff.tracked
             and other.liability_eur >= tariff.liability_eur
@@ -176,8 +189,12 @@ def compare(tariffs: Iterable[Tariff], parcel: Parcel, day: date, value_eur: flo
     genug Haftung fuer den Artikelwert (hoechstens STANDARD_LIABILITY_EUR):
     ein verschwundenes Paeckchen kostet mehr als der Preisunterschied.
     """
-    valid = [tariff for tariff in tariffs if tariff.valid_on(day)]
+    current = [tariff for tariff in tariffs if tariff.valid_on(day)]
+    valid = [tariff for tariff in current if tariff.channel == Channel.DIRECT]
     options = _without_dominated([tariff for tariff in valid if tariff.fits(parcel)])
+    kleinanzeigen = _without_dominated(
+        [tariff for tariff in current if tariff.channel == Channel.KLEINANZEIGEN and tariff.fits(parcel)]
+    )
 
     unavailable: dict[Carrier, str] = {}
     for carrier in Carrier:
@@ -203,6 +220,7 @@ def compare(tariffs: Iterable[Tariff], parcel: Parcel, day: date, value_eur: flo
         liability_short=bool(recommended)
         and value_eur is not None
         and all(tariff.liability_eur < value_eur for tariff in recommended),
+        kleinanzeigen=kleinanzeigen,
     )
 
 
@@ -210,7 +228,7 @@ def check_table(tariffs: list[Tariff]) -> None:
     """Zwei gleichzeitig gueltige Preise fuer dieselbe Klasse sind ein Tippfehler."""
     seen: dict[tuple, list[Tariff]] = {}
     for tariff in tariffs:
-        others = seen.setdefault((tariff.carrier, tariff.name.casefold(), tariff.delivery), [])
+        others = seen.setdefault((tariff.carrier, tariff.channel, tariff.name.casefold(), tariff.delivery), [])
         for other in others:
             if tariff.valid_from <= (other.valid_to or date.max) and other.valid_from <= (tariff.valid_to or date.max):
                 raise ValueError(

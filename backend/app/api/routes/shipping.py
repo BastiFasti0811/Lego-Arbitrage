@@ -49,6 +49,7 @@ class ComparisonResponse(BaseModel):
     unavailable: list[UnavailableCarrier]
     liability_short: bool
     cost: float | None
+    kleinanzeigen: list[Tariff]  # ueber Kleinanzeigen, Kaeufer zahlt
 
 
 class ExampleResponse(BaseModel):
@@ -107,6 +108,7 @@ def _to_response(parcel: Parcel, comparison: Comparison, day: date) -> Compariso
         unavailable=[UnavailableCarrier(carrier=c, reason=reason) for c, reason in comparison.unavailable.items()],
         liability_short=comparison.liability_short,
         cost=comparison.cost,
+        kleinanzeigen=comparison.kleinanzeigen,
     )
 
 

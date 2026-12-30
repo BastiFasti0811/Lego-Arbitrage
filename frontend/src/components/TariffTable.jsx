@@ -1,13 +1,22 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
-import { CARRIER_LABELS, DELIVERY_LABELS, formatDay, formatNumber, formatPrice, tariffKey } from "../lib/shipping";
+import {
+  CARRIER_LABELS, CHANNEL_LABELS, DELIVERY_LABELS, formatDay, formatNumber, formatPrice, KLEINANZEIGEN_HINT, tariffKey,
+} from "../lib/shipping";
 import { applyEdit, formToTariff, LIMIT_FIELDS, limitText, NEW_TARIFF, tariffToForm } from "./tariffForm";
 import { useToast } from "./toastContext";
 
 const INPUT = "w-full bg-bg-primary border border-border rounded px-2 py-1 text-sm text-text-primary";
 const LINK_BUTTON = "text-xs text-lego-yellow hover:underline disabled:opacity-50";
 const TITLES = { edit: "Tarif bearbeiten", successor: "Neuer Preis ab …", new: "Tarif hinzufügen" };
+// Reiter: je Anbieter der Direktversand, dazu ein Reiter fuer alle Kleinanzeigen-Tarife.
+const KA = "KLEINANZEIGEN";
+const TABS = { ...CARRIER_LABELS, [KA]: "Kleinanzeigen" };
+const channelOf = (tariff) => tariff.channel ?? "DIRECT";
+const inTab = (tariff, tab) => (tab === KA ? channelOf(tariff) === KA : channelOf(tariff) !== KA && tariff.carrier === tab);
+const tariffName = (tariff) =>
+  `${channelOf(tariff) === KA ? "Kleinanzeigen " : ""}${CARRIER_LABELS[tariff.carrier]} ${tariff.name}`;
 
 function Field({ label, children }) {
   return (
@@ -42,6 +51,7 @@ function TariffForm({ mode, initial, saving, onSubmit, onCancel }) {
       <p className="text-sm font-bold text-text-primary">{TITLES[mode]}</p>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
         <Field label="Anbieter">{select("carrier", CARRIER_LABELS)}</Field>
+        <Field label="Kanal">{select("channel", CHANNEL_LABELS)}</Field>
         <Field label="Klasse">{input("name", { type: "text", required: true, maxLength: 60 })}</Field>
         <Field label="Zustellung">{select("delivery", DELIVERY_LABELS)}</Field>
         <Field label="Preis (€)">{number("price_eur", { required: true })}</Field>
@@ -78,7 +88,7 @@ function validity(tariff, today) {
 
 function TariffRow({ tariff, today, busy, onEdit, onSuccessor, onDelete }) {
   const state = validity(tariff, today);
-  const name = `${CARRIER_LABELS[tariff.carrier]} ${tariff.name}`;
+  const name = tariffName(tariff);
   return (
     <tr className="border-t border-border/50 align-top">
       <td className="py-2 pr-3 text-text-primary">
@@ -120,7 +130,7 @@ export default function TariffTable({ today }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [edit, setEdit] = useState(null);
-  const [carrier, setCarrier] = useState("DHL");
+  const [tab, setTab] = useState("DHL");
   const { data, isLoading, error } = useQuery({
     queryKey: ["shipping", "tariffs"],
     queryFn: api.shippingTariffs,
@@ -141,9 +151,12 @@ export default function TariffTable({ today }) {
   if (error) return <p className="text-no-go">Preistabelle nicht geladen: {error.message}</p>;
 
   const { tariffs, customized } = data;
-  const rows = tariffs.map((tariff, index) => ({ tariff, index })).filter((row) => row.tariff.carrier === carrier);
+  const rows = tariffs.map((tariff, index) => ({ tariff, index })).filter((row) => inTab(row.tariff, tab));
   const initial = () => {
-    if (edit.mode === "new") return { ...NEW_TARIFF, carrier, checked_on: today };
+    if (edit.mode === "new") {
+      const start = tab === KA ? { carrier: "DHL", channel: KA } : { carrier: tab, channel: "DIRECT" };
+      return { ...NEW_TARIFF, ...start, checked_on: today };
+    }
     const row = tariffs[edit.index];
     return edit.mode === "successor" ? { ...row, valid_from: null, valid_to: null, checked_on: today, note: null } : row;
   };
@@ -151,11 +164,11 @@ export default function TariffTable({ today }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        {Object.entries(CARRIER_LABELS).map(([value, label]) => (
-          <button key={value} type="button" aria-pressed={carrier === value}
-            onClick={() => { setCarrier(value); setEdit(null); }}
+        {Object.entries(TABS).map(([value, label]) => (
+          <button key={value} type="button" aria-pressed={tab === value}
+            onClick={() => { setTab(value); setEdit(null); }}
             className={`px-3 py-1.5 rounded-lg text-sm border ${
-              carrier === value ? "border-lego-yellow text-lego-yellow" : "border-border text-text-secondary hover:text-text-primary"
+              tab === value ? "border-lego-yellow text-lego-yellow" : "border-border text-text-secondary hover:text-text-primary"
             }`}>
             {label}
           </button>
@@ -173,7 +186,7 @@ export default function TariffTable({ today }) {
 
       {edit && (
         <TariffForm
-          key={`${edit.mode}-${edit.index ?? carrier}`}
+          key={`${edit.mode}-${edit.index ?? tab}`}
           mode={edit.mode}
           initial={initial()}
           saving={save.isPending}
@@ -182,8 +195,14 @@ export default function TariffTable({ today }) {
         />
       )}
 
+      {tab === KA && (
+        <p className="text-xs text-text-secondary">
+          {KLEINANZEIGEN_HINT}. Diese Preise zählen nicht für Empfehlung und Untergrenze.
+        </p>
+      )}
+
       {rows.length === 0 ? (
-        <p className="text-sm text-text-secondary">Keine Tarife für {CARRIER_LABELS[carrier]}.</p>
+        <p className="text-sm text-text-secondary">Keine Tarife für {TABS[tab]}.</p>
       ) : (
         <div className="relative overflow-x-auto">
           <table className="w-full text-sm">
@@ -204,7 +223,7 @@ export default function TariffTable({ today }) {
                   onEdit={() => setEdit({ mode: "edit", index })}
                   onSuccessor={() => setEdit({ mode: "successor", index })}
                   onDelete={() => {
-                    if (confirm(`${CARRIER_LABELS[tariff.carrier]} ${tariff.name} ab ${formatDay(tariff.valid_from)} löschen?`)) {
+                    if (confirm(`${tariffName(tariff)} ab ${formatDay(tariff.valid_from)} löschen?`)) {
                       save.mutate(tariffs.filter((_, i) => i !== index));
                     }
                   }}

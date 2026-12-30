@@ -1,11 +1,13 @@
-import { CARRIER_LABELS, DELIVERY_LABELS, formatDay, formatNumber, formatPrice, tariffKey } from "../lib/shipping";
+import {
+  CARRIER_LABELS, DELIVERY_LABELS, formatDay, formatNumber, formatPrice, KLEINANZEIGEN_HINT, tariffKey,
+} from "../lib/shipping";
 
 function Service({ tariff }) {
   if (!tariff.tracked) return "ohne Sendungsverfolgung";
   return tariff.liability_eur > 0 ? `verfolgt, Haftung ${formatNumber(tariff.liability_eur)} €` : "verfolgt, ohne Haftung";
 }
 
-function OptionTable({ tariffs, recommended, caption }) {
+function OptionTable({ tariffs, recommended, caption, delivery = false }) {
   const picks = new Set(recommended.map(tariffKey));
   return (
     <div className="overflow-x-auto">
@@ -27,6 +29,7 @@ function OptionTable({ tariffs, recommended, caption }) {
               </td>
               <td className="py-1.5 pr-3 text-text-primary">
                 {CARRIER_LABELS[tariff.carrier]} {tariff.name}
+                {delivery && <span className="block text-xs text-text-secondary">{DELIVERY_LABELS[tariff.delivery]}</span>}
                 {picks.has(tariffKey(tariff)) && (
                   <span className="ml-2 rounded-full border border-go-star/40 px-2 py-0.5 text-[11px] text-go-star">
                     empfohlen
@@ -51,6 +54,7 @@ function OptionTable({ tariffs, recommended, caption }) {
 // Ergebnis von /shipping/compare: passende Klassen, guenstigste zuerst.
 export default function ShippingOptions({ comparison }) {
   const { options, recommended, unavailable, liability_short: liabilityShort } = comparison;
+  const kleinanzeigen = comparison.kleinanzeigen ?? [];
   const groups = ["HOME", "SHOP"]
     .map((delivery) => ({ delivery, tariffs: options.filter((t) => t.delivery === delivery) }))
     .filter((group) => group.tariffs.length > 0);
@@ -71,6 +75,10 @@ export default function ShippingOptions({ comparison }) {
         <p className="text-xs text-text-secondary">
           {unavailable.map(({ carrier, reason }) => `${CARRIER_LABELS[carrier]}: ${reason}`).join(" · ")}
         </p>
+      )}
+      {kleinanzeigen.length > 0 && (
+        <OptionTable tariffs={kleinanzeigen} recommended={[]}
+          caption={`Über Kleinanzeigen (${KLEINANZEIGEN_HINT})`} delivery />
       )}
     </div>
   );

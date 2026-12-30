@@ -13,7 +13,17 @@ from app.api.routes import inventory as inventory_routes
 from app.api.routes import listings as listings_routes
 from app.api.routes import settings as settings_routes
 from app.api.routes import shipping as shipping_routes
-from app.domain.shipping import Carrier, Delivery, Parcel, compare, packed, parse_dimensions
+from app.domain.shipping import (
+    Carrier,
+    Channel,
+    Delivery,
+    Parcel,
+    Tariff,
+    check_table,
+    compare,
+    packed,
+    parse_dimensions,
+)
 from app.models import Base, LegoSet, get_session
 from app.models.inventory import InventoryItem, InventoryStatus
 from app.models.listing import Listing, ListingStatus
@@ -128,6 +138,62 @@ def test_carriers_without_a_class_come_with_a_reason():
     assert before.unavailable[Carrier.GLS] == "kein gültiger Tarif am 01.08.2025"
 
 
+# ── Kleinanzeigen-Versand (#38) ─────────────────────────────────────
+
+KA_DAY = date(2026, 12, 30)  # Abruftag der Kleinanzeigen-Hilfe
+
+
+def _ka(tariffs):
+    return [(t.carrier.value, t.name, t.delivery.value, t.price_eur) for t in tariffs]
+
+
+def test_kleinanzeigen_classes_for_the_small_parcel():
+    result = compare(DEFAULT_TARIFFS, SMALL, KA_DAY)
+    # Groessere Klassen desselben Wegs bieten nichts zusaetzlich und fallen weg.
+    assert _ka(result.kleinanzeigen) == [
+        ("HERMES", "Päckchen", "SHOP", 3.70),
+        ("HERMES", "S-Paket", "SHOP", 4.50),
+        ("HERMES", "Päckchen", "HOME", 4.89),
+        ("HERMES", "S-Paket", "HOME", 5.49),
+        ("DHL", "Paket S", "HOME", 6.19),
+    ]
+    assert all(t.channel == Channel.KLEINANZEIGEN and t.checked_on == KA_DAY for t in result.kleinanzeigen)
+
+
+def test_kleinanzeigen_stays_out_of_options_recommendation_and_cost():
+    # Bei „Sicher bezahlen“ zahlt der Kaeufer: die Marge rechnet weiter mit dem Direktversand.
+    direct = [t for t in DEFAULT_TARIFFS if t.channel == Channel.DIRECT]
+    with_ka, without = compare(DEFAULT_TARIFFS, SMALL, KA_DAY), compare(direct, SMALL, KA_DAY)
+    assert with_ka.options == without.options and with_ka.recommended == without.recommended
+    assert with_ka.cost == without.cost == 4.59
+    assert all(t.channel == Channel.DIRECT for t in with_ka.options)
+    assert without.kleinanzeigen == []
+
+
+def test_kleinanzeigen_starts_on_the_day_it_was_read():
+    assert compare(DEFAULT_TARIFFS, SMALL, TODAY).kleinanzeigen == []
+
+
+def test_kleinanzeigen_dhl_has_no_paeckchen_and_stops_at_31_5_kg():
+    flat = compare(DEFAULT_TARIFFS, Parcel(30, 20, 4, 0.8), KA_DAY).kleinanzeigen
+    assert ("DHL", "Paket S", "HOME", 6.19) in _ka(flat)
+    assert all("Päckchen" not in t.name for t in flat if t.carrier == Carrier.DHL)
+    assert compare(DEFAULT_TARIFFS, Parcel(40, 30, 20, 32), KA_DAY).kleinanzeigen == []
+
+
+def test_same_class_in_both_channels_is_no_overlap():
+    check_table(list(DEFAULT_TARIFFS))  # Hermes Päckchen gibt es direkt und ueber Kleinanzeigen
+    ka = next(t for t in DEFAULT_TARIFFS if t.channel == Channel.KLEINANZEIGEN)
+    with pytest.raises(ValueError, match="gleichzeitig"):
+        check_table([ka, ka.model_copy(update={"price_eur": 9.99})])
+
+
+def test_saved_tables_without_channel_stay_direct():
+    row = DEFAULT_TARIFFS[0].model_dump(mode="json")
+    del row["channel"]
+    assert Tariff.model_validate(row).channel == Channel.DIRECT
+
+
 def test_packed_adds_carton_and_padding():
     assert packed(Parcel(47.5, 37.5, 9, 1.845)) == Parcel(51.5, 41.5, 13, 2.245)
 
@@ -213,6 +279,7 @@ async def test_compare_endpoint(client):
     assert body["day"] == "2026-12-25"
     assert [row["carrier"] for row in body["recommended"]] == ["GLS", "DPD", "DHL"]
     assert body["options"][0]["checked_on"] == "2026-12-25"
+    assert body["kleinanzeigen"] == []  # Kleinanzeigen-Tarife gelten erst ab 30.12.2026
 
 
 @pytest.mark.parametrize("bad", [{"length_cm": 0}, {"weight_kg": -1}, {"height_cm": "nan"}, {"width_cm": 9999}])

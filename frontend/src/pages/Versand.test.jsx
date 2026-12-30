@@ -68,6 +68,58 @@ it("vergleicht ein Paket und zeigt Reihenfolge, Empfehlung, Stand und Ausfälle"
   expect(api.compareShipping.mock.calls[0][0]).toEqual({ length_cm: 20, width_cm: 14, height_cm: 10, weight_kg: 1 });
 });
 
+it("zeigt Kleinanzeigen-Versand getrennt, ohne Empfehlung", async () => {
+  const ka = tariff("HERMES", "Päckchen", 3.7, {
+    channel: "KLEINANZEIGEN", delivery: "SHOP", liability_eur: 50, checked_on: "2026-12-30",
+  });
+  api.compareShipping.mockResolvedValue({ ...comparison, kleinanzeigen: [ka] });
+  show(<Versand />);
+  fill("Länge (cm)", "20");
+  fill("Breite (cm)", "14");
+  fill("Höhe (cm)", "10");
+  fill("Gewicht (kg)", "1");
+  fireEvent.click(screen.getByRole("button", { name: "Vergleichen" }));
+
+  const result = within(await screen.findByRole("region", { name: "Ergebnis" }));
+  const table = result.getByRole("table", { name: /Über Kleinanzeigen/ });
+  const [row] = within(table).getAllByRole("row").slice(1);
+  expect(row).toHaveTextContent("3,70 €");
+  expect(row).toHaveTextContent("Hermes Päckchen");
+  expect(row).toHaveTextContent("Paketshop / Packstation");
+  expect(row).not.toHaveTextContent("empfohlen");
+  expect(table).toHaveTextContent("zahlt der Käufer");
+});
+
+it("legt Kleinanzeigen-Tarife im eigenen Reiter an", async () => {
+  const ka = tariff("DHL", "Paket S", 6.19, { channel: "KLEINANZEIGEN" });
+  api.shippingTariffs.mockResolvedValue({ tariffs: [packet, dhl, gls, ka], customized: false });
+  api.saveShippingTariffs.mockImplementation(async (tariffs) => ({ tariffs, customized: true }));
+  show(<Versand />);
+  // Im DHL-Reiter steht nur der Direktversand.
+  await screen.findByRole("button", { name: "DHL Paket 2 kg bearbeiten" });
+  expect(screen.queryByRole("button", { name: "Kleinanzeigen DHL Paket S bearbeiten" })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Kleinanzeigen" }));
+  expect(screen.getByRole("button", { name: "Kleinanzeigen DHL Paket S bearbeiten" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "DHL Paket 2 kg bearbeiten" })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Tarif hinzufügen" }));
+  const form = within(screen.getByRole("form", { name: "Tarif hinzufügen" }));
+  expect(form.getByLabelText("Kanal")).toHaveValue("KLEINANZEIGEN");
+  fireEvent.change(form.getByLabelText("Anbieter"), { target: { value: "HERMES" } });
+  fireEvent.change(form.getByLabelText("Klasse"), { target: { value: "Päckchen" } });
+  fireEvent.change(form.getByLabelText("Preis (€)"), { target: { value: "3.70" } });
+  fireEvent.change(form.getByLabelText("Gewicht max. (kg)"), { target: { value: "25" } });
+  fireEvent.change(form.getByLabelText("Längste + kürzeste (cm)"), { target: { value: "37" } });
+  fireEvent.change(form.getByLabelText("Gültig ab"), { target: { value: "2026-12-30" } });
+  fireEvent.change(form.getByLabelText("Quelle (Adresse der Preisseite)"), { target: { value: "https://example.org/ka" } });
+  fireEvent.click(form.getByRole("button", { name: "Tarif speichern" }));
+
+  await waitFor(() => expect(api.saveShippingTariffs).toHaveBeenCalled());
+  const saved = api.saveShippingTariffs.mock.calls[0][0];
+  expect(saved.at(-1)).toMatchObject({ carrier: "HERMES", channel: "KLEINANZEIGEN", name: "Päckchen", price_eur: 3.7 });
+});
+
 it("zeigt Fehler von Beispielen und Preistabelle", async () => {
   api.shippingExamples.mockRejectedValue(new Error("Server weg"));
   api.shippingTariffs.mockRejectedValue(new Error("Server weg"));
@@ -111,6 +163,16 @@ it("fragt am Posten nach fehlenden Maßen und speichert sie", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Maße speichern" }));
 
   expect(await screen.findByText("GLS XS 4,59 € · DHL Paket 2 kg 6,19 €")).toBeInTheDocument();
+  expect(screen.queryByText(/Über Kleinanzeigen ab/)).not.toBeInTheDocument();
   expect(api.saveItemParcel).toHaveBeenCalledWith(7, comparison.parcel);
   await waitFor(() => expect(screen.getByRole("button", { name: "Eigene Maße löschen" })).toBeEnabled());
+});
+
+it("nennt am Posten den günstigsten Kleinanzeigen-Versand für den Anzeigentext", async () => {
+  const ka = tariff("HERMES", "Päckchen", 3.7, { channel: "KLEINANZEIGEN", delivery: "SHOP", liability_eur: 50 });
+  api.itemShipping.mockResolvedValue({ source: "MANUAL", source_url: null, comparison: { ...comparison, kleinanzeigen: [ka] } });
+  show(<ShippingPanel item={{ id: 7 }} value={50} />);
+  expect(await screen.findByText(/Über Kleinanzeigen ab 3,70 €/)).toHaveTextContent(
+    "Über Kleinanzeigen ab 3,70 € (Hermes Päckchen, Paketshop / Packstation), zahlt der Käufer",
+  );
 });
