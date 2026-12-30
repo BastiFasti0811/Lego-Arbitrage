@@ -1,5 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import SalesCockpit from "./SalesCockpit";
 
@@ -19,9 +20,11 @@ const cockpit = (overrides = {}) => ({
   ...overrides,
 });
 
+const renderCockpit = (ui) => render(ui, { wrapper: MemoryRouter });
+
 describe("SalesCockpit", () => {
   it("zeigt die Kopfzahlen: ohne Foto und Entwuerfe bereit", () => {
-    render(<SalesCockpit cockpit={cockpit()} onPrepare={() => {}} />);
+    renderCockpit(<SalesCockpit cockpit={cockpit()} onPrepare={() => {}} />);
     const section = screen.getByRole("region", { name: "Verkaufs-Cockpit" });
 
     expect(within(section).getByText("42/49")).toBeInTheDocument();
@@ -31,7 +34,7 @@ describe("SalesCockpit", () => {
   it("springt per Klick in die passenden Filter", async () => {
     const onShowWithoutPhoto = vi.fn();
     const onShowReady = vi.fn();
-    render(
+    renderCockpit(
       <SalesCockpit cockpit={cockpit()} onShowWithoutPhoto={onShowWithoutPhoto} onShowReady={onShowReady} onPrepare={() => {}} />,
     );
 
@@ -44,7 +47,7 @@ describe("SalesCockpit", () => {
 
   it("listet die Kandidaten und bereitet per Klick das Inserat vor", async () => {
     const onPrepare = vi.fn();
-    render(<SalesCockpit cockpit={cockpit()} onPrepare={onPrepare} />);
+    renderCockpit(<SalesCockpit cockpit={cockpit()} onPrepare={onPrepare} />);
 
     const list = screen.getByRole("list", { name: /zum Inserieren/ });
     expect(within(list).getAllByRole("listitem")).toHaveLength(2);
@@ -55,34 +58,19 @@ describe("SalesCockpit", () => {
     expect(onPrepare).toHaveBeenCalledWith(expect.objectContaining({ item_id: 7 }));
   });
 
-  it("listet die Aufgaben 'Anzeige einstellen', nennt Luecken und oeffnet das Paket", async () => {
-    const onOpenTask = vi.fn();
-    render(<SalesCockpit cockpit={cockpit()} onPrepare={() => {}} onOpenTask={onOpenTask} />);
-
-    const list = screen.getByRole("list", { name: /Anzeige einstellen \(2\)/ });
-    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
-    expect(within(list).getByText("Keine Fotos am Posten hinterlegt")).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: "Übergabepaket öffnen: LEGO 76430 Eulerei" }));
-    expect(onOpenTask).toHaveBeenCalledWith(expect.objectContaining({ listing_id: 44, item_id: 21 }));
-  });
-
-  it("zeigt zuerst fuenf Aufgaben und auf Klick alle", async () => {
-    const tasks = Array.from({ length: 7 }, (_, i) => ({ listing_id: i, item_id: i, title: `Entwurf ${i}`, price: 10, missing: [] }));
-    render(<SalesCockpit cockpit={cockpit({ posting_tasks: tasks })} onPrepare={() => {}} />);
-    const list = screen.getByRole("list", { name: /Anzeige einstellen \(7\)/ });
-    expect(within(list).getAllByRole("listitem")).toHaveLength(5);
-    await userEvent.click(screen.getByRole("button", { name: "Alle 7 zeigen" }));
-    expect(within(list).getAllByRole("listitem")).toHaveLength(7);
+  it("verweist fuer 'Anzeige einstellen' auf die Startseite, statt die Aufgaben zu wiederholen", () => {
+    renderCockpit(<SalesCockpit cockpit={cockpit()} onPrepare={() => {}} />);
+    expect(screen.getByRole("link", { name: /Anzeige einstellen \(2\)/ })).toHaveAttribute("href", "/start");
+    expect(screen.queryByText("LEGO 76430 Eulerei")).not.toBeInTheDocument();
   });
 
   it("blendet den Aufgabenblock ohne Aufgaben aus", () => {
-    render(<SalesCockpit cockpit={cockpit({ posting_tasks: [] })} onPrepare={() => {}} />);
+    renderCockpit(<SalesCockpit cockpit={cockpit({ posting_tasks: [] })} onPrepare={() => {}} />);
     expect(screen.queryByText(/Anzeige einstellen/)).not.toBeInTheDocument();
   });
 
   it("verweist ohne Kandidaten aufs Fotografieren", () => {
-    render(<SalesCockpit cockpit={cockpit({ candidates: [] })} onPrepare={() => {}} />);
+    renderCockpit(<SalesCockpit cockpit={cockpit({ candidates: [] })} onPrepare={() => {}} />);
     expect(screen.getByText(/Als Nächstes fotografieren: 42 ohne Foto/)).toBeInTheDocument();
   });
 });

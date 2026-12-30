@@ -9,8 +9,9 @@ Der Engpass fuers Ziel 30/49 sind Fotos und das Einstellen, nicht die Texte
 - Entwuerfe bereit zum Einstellen: Posten im Bestand mit Kiste, ohne laufende
   Anzeige, mit einem DRAFT-Listing mit Preis und mindestens einem Foto;
 - Aufgaben "Anzeige einstellen": jeder Kleinanzeigen-Entwurf ohne laufende
-  Anzeige, mit dem, was noch fehlt. Abgeleitet, keine eigene Tabelle: erledigt
-  ist die Aufgabe, sobald die Anzeigen-URL eingetragen ist (ADR 0002);
+  Anzeige, mit dem, was noch fehlt. Die Startseite listet sie (work_tasks), das
+  Cockpit zeigt nur die Zahl. Erledigt ist die Aufgabe, sobald die Anzeigen-URL
+  eingetragen ist (ADR 0002);
 - die naechsten Kandidaten fuer "Inserat vorbereiten": Lego mit Foto
   und Kiste, ohne offenes Listing, hoechster Preisvorschlag zuerst.
 

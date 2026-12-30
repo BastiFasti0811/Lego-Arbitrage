@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
@@ -11,9 +11,9 @@ const { api } = await import("../api/client");
 
 afterEach(() => vi.unstubAllGlobals());
 
-function renderPage() {
+function renderPage(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <ToastProvider>
         <Anpassungen />
       </ToastProvider>
@@ -65,4 +65,23 @@ it("nennt den Grund ohne Senkung und den Stand der Automatik (#48)", async () =>
   expect(await screen.findByText(/Einkaufspreis fehlt/)).toBeInTheDocument();
   expect(screen.getByText(/Aufrufe oder Beobachter vorhanden/)).toBeInTheDocument();
   expect(screen.getByText("Automatik wartet: 3 von 20 Vorschlägen bestätigt.")).toBeInTheDocument();
+});
+
+it("scrollt beim Direktlink einmal zum Eintrag, auch wenn er erst nachgeladen wird (#50)", async () => {
+  const scroll = vi.fn();
+  Element.prototype.scrollIntoView = scroll;
+  window.history.replaceState(null, "", "/anpassungen#listing-2");
+  const leftovers = { sold_leftovers: [{ item_id: 21, item_label: "75192", listing: active("EBAY") }] };
+  api.dueAdjustments.mockResolvedValue(leftovers);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(["dueAdjustments"], {}, { updatedAt: 1 }); // alter Cache ohne den Eintrag
+  renderPage(client);
+
+  await screen.findByText("75192");
+  expect(scroll).toHaveBeenCalledTimes(1);
+  await act(() => client.invalidateQueries());
+  expect(scroll).toHaveBeenCalledTimes(1);
+
+  delete Element.prototype.scrollIntoView;
+  window.history.replaceState(null, "", "/");
 });

@@ -1,6 +1,7 @@
 """SQLAlchemy base and database session management."""
 
 from datetime import datetime
+from enum import StrEnum
 
 from sqlalchemy import DateTime, func
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -29,7 +30,21 @@ class Base(DeclarativeBase):
     )
 
 
+class Actor(StrEnum):
+    """Wer eine Aenderung ausgeloest hat (Audit-Protokoll, `app.models.audit_event`)."""
+
+    SYSTEM = "system"
+    HUMAN = "human"
+
+
+SESSION_ACTOR = "actor"  # Schluessel in session.info; ohne Eintrag gilt SYSTEM
+
+
 async def get_session() -> AsyncSession:
-    """Dependency for FastAPI route injection."""
+    """Dependency for FastAPI route injection.
+
+    Ein Aufruf der API ist ein Klick in der App. Celery-Tasks und Werkzeuge oeffnen
+    ihre Session selbst und gelten damit als System."""
     async with async_session() as session:
+        session.info[SESSION_ACTOR] = Actor.HUMAN
         yield session

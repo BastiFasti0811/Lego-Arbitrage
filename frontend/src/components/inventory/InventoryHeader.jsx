@@ -18,7 +18,6 @@ export default function InventoryHeader({
   onShowWithoutLocation,
   onShowReady,
   onPrepareCandidate,
-  onOpenTask,
   preparingId,
 }) {
   return (
@@ -77,7 +76,6 @@ export default function InventoryHeader({
         onShowWithoutLocation={onShowWithoutLocation}
         onShowReady={onShowReady}
         onPrepare={onPrepareCandidate}
-        onOpenTask={onOpenTask}
         preparingId={preparingId}
       />
 

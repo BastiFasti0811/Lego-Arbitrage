@@ -4,7 +4,8 @@ from app.models.analysis_history import AnalysisHistoryEntry
 from app.models.auction_deal import AuctionDeal
 from app.models.auction_scan import AuctionScanState
 from app.models.auction_watch import AuctionWatchItem
-from app.models.base import Base, async_session, engine, get_session
+from app.models.audit_event import AuditAction, AuditEntity, AuditEvent
+from app.models.base import Actor, Base, async_session, engine, get_session
 from app.models.dismissal import DismissedOffer
 from app.models.feedback import DealFeedback, WatchlistItem
 from app.models.heartbeat import TaskHeartbeat
@@ -24,6 +25,7 @@ from app.models.valuation_run import (
     ValuationSkipReason,
     ValuationTrigger,
 )
+from app.models.work_task import ReviewResolution, TaskKind, TaskStatus, WorkTask
 
 __all__ = [
     "Base",
@@ -68,4 +70,12 @@ __all__ = [
     "ValuationRunStatus",
     "ValuationOutcome",
     "ValuationSkipReason",
+    "Actor",
+    "AuditAction",
+    "AuditEntity",
+    "AuditEvent",
+    "ReviewResolution",
+    "TaskKind",
+    "TaskStatus",
+    "WorkTask",
 ]

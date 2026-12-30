@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "../components/Toast";
 import { draft, makeItem, officialPhoto, photo } from "../test/fixtures";
@@ -62,7 +63,7 @@ function renderPage() {
   return render(
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <Inventar />
+        <MemoryRouter><Inventar /></MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
   );
@@ -161,13 +162,6 @@ describe("Inventar-Seite", () => {
     expect(screen.getByLabelText("Inserat")).toHaveValue("");
   });
 
-  it("oeffnet aus der Aufgabe 'Anzeige einstellen' den Posten", async () => {
-    renderPage();
-    await screen.findByText("Schaufelradbagger", { selector: "h3" });
-    await userEvent.click(await screen.findByRole("button", { name: "Übergabepaket öffnen: LEGO 31109 Piratenschiff" }));
-    expect(screen.getByRole("dialog", { name: "Listings" })).toHaveTextContent("Piratenschiff");
-  });
-
   it.each([
     [3, true],
     [1, false],
@@ -262,5 +256,18 @@ describe("Inventar-Seite", () => {
       expect.objectContaining({ location_box: "b3", location_slot: null }),
     );
     expect(api.updateInventory.mock.calls[0][1]).not.toHaveProperty("storage_location");
+  });
+});
+
+describe("Direktlink von der Startseite (#50)", () => {
+  it.each([
+    ["1", () => screen.findByRole("dialog", { name: "Listings" }), "Schaufelradbagger"],
+    ["999", () => screen.findByText(/nicht mehr im Bestand/), "nicht mehr im Bestand"],
+  ])("?posten=%s", async (id, find, text) => {
+    window.history.replaceState(null, "", `/inventar?posten=${id}`);
+    api.listInventory.mockResolvedValue([bagger]);
+    renderPage();
+    expect(await find()).toHaveTextContent(text);
+    expect(window.location.search).toBe("");
   });
 });

@@ -42,7 +42,7 @@ Ein eBay-Listing, das die App über die Sell API eingestellt hat (Nachtrag ADR 0
 Alles, was ein Mensch zum Einstellen auf Kleinanzeigen braucht: gekürzter Titel, Text, ganzer Europreis mit VB/Festpreis, Kategorie-Hinweis, Zustand, Direktlink und die aufbereiteten Fotos als ZIP. Fehlt etwas (z. B. Fotos), nennt das Paket die Lücke. Die App ruft Kleinanzeigen dafür nicht auf (ADR 0002).
 
 **Aufgabe „Anzeige einstellen"** (`posting_tasks` in `GET /inventory/cockpit`):
-Jeder Kleinanzeigen-Entwurf eines Postens im Bestand ohne laufende Anzeige. Abgeleitet, keine eigene Tabelle; erledigt, sobald die Anzeigen-URL eingetragen und das Listing ACTIVE ist.
+Jeder Kleinanzeigen-Entwurf eines Postens im Bestand ohne laufende Anzeige. Eine Regel für Cockpit und Startseite: Gelistet wird sie nur auf der Startseite als Aufgabe (`tasks`), das Cockpit zeigt die Zahl und verlinkt dorthin. Erledigt, sobald die Anzeigen-URL eingetragen und das Listing ACTIVE ist.
 
 **Montags-Paket** (`app.tasks.listing_pack`):
 Montags 08:00 bereitet das System fünf nicht inserierte Lego-Artikel als Kleinanzeigen-Entwurf vor (Fotos zuerst, dann höchster Preisvorschlag) und schickt Fotos, Titel und Text per Telegram. Eingestellt wird weiter von Hand (ADR 0002).
@@ -102,3 +102,16 @@ Frühestens 21 Tage nach dem Einstellen, 5 % je Senkung, höchstens eine pro Woc
 Mit dem Schalter senkt der Tages-Check neue Vorschläge auf eBay selbst, sobald Sebastian 20 Senkungsvorschläge einzeln übernommen hat. Kleinanzeigen bleibt beim Vorschlag.
 _Avoid_: Auto-Reduzierung
 _Avoid_: Scan, Monitoring
+
+**Startseite** (`/start`, `GET /api/dashboard`):
+Offene Aufgaben mit Direktlink, 90-Tage-Liste, neue Posten (14 Tage), aktive Anzeigen und Pipeline-Fehler.
+
+**Aufgabe** (`tasks`-Tabelle, `app.services.work_tasks`):
+Ein Handgriff für Sebastian: Anzeige einstellen oder löschen, eBay-Angebot beenden, Preis bestätigen, Nachricht ansehen, 90-Tage-Prüfung. Aufgaben folgen aus dem Bestand: Der Abgleich (alle 30 min und beim Öffnen der Startseite) legt fehlende an und schließt erledigte. Von Hand schließen lassen sich nur Nachricht und 90-Tage-Prüfung. Käufernachrichten zeigt die App nur an, beantwortet sie nie; eine Datenquelle dafür fehlt noch. Doppelverkauf, Teilverkauf und späte eBay-Bestellungen meldet weiter nur der Verkaufsabgleich per Telegram.
+_Avoid_: Task (das ist ein Celery-Lauf, `app.tasks`)
+
+**90-Tage-Prüfung** (`pruefung_90d`):
+Aufgabe „neu bewerten“, sobald ein Artikel 90 Tage nach seiner ersten Anzeige noch im Bestand ist. Neu-Einstellen setzt die Frist nicht zurück; nie inserierte Artikel zählen nicht, ein abgeteilter Posten zählt ab seiner eigenen ersten Anzeige. Antworten: weiter warten, bündeln, anderes Portal. Die App hält die Antwort fest und fragt nach 90 Tagen wieder; sie verkauft, bündelt und inseriert nichts.
+
+**Audit-Ereignis** (`events`-Tabelle, `app.models.audit_event`):
+Wer (`human`: Klick in der App, `system`: Celery oder Werkzeug) hat wann was an einem Artikel oder Listing geändert, mit altem und neuem Wert. Ein Hook an der Datenbank-Session schreibt es in derselben Transaktion, deshalb Artikel und Listings nie per `update()` oder rohem SQL ändern. Bleibt beim Löschen erhalten.

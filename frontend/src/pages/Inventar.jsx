@@ -42,6 +42,16 @@ export default function Inventar() {
     url.searchParams.delete("gfotos");
     window.history.replaceState(window.history.state, "", url);
   }, [googlePhotos]);
+  // Direktlink von der Startseite: ?posten=12 oeffnet die Anzeigen des Postens.
+  const [linkedId, setLinkedId] = useState(
+    () => Number(new URLSearchParams(window.location.search).get("posten")) || null,
+  );
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("posten")) return;
+    url.searchParams.delete("posten");
+    window.history.replaceState(window.history.state, "", url);
+  }, []);
   const [editModal, setEditModal] = useState(null);
   const [editForm, setEditForm] = useState({});
   const [lookupLoading, setLookupLoading] = useState(false);
@@ -350,6 +360,8 @@ export default function Inventar() {
     locationKey(duplicateTarget) !== "" &&
     locationKey(duplicateTarget) !== enteredLocationKey;
 
+  const openListingItem = listingItem || (linkedId && items?.find((x) => x.id === linkedId));
+
   const visibleItems = filterInventory(items, { listingFilter, photoFilter, locationFilter, search });
   const filtersActive = listingFilter !== "" || photoFilter !== "" || locationFilter !== "" || search.trim() !== "";
 
@@ -362,13 +374,6 @@ export default function Inventar() {
     setPhotoFilter(photo);
     setLocationFilter(location);
     setSearch("");
-  };
-
-  // Aufgabe "Anzeige einstellen": Uebergabepaket am Posten oeffnen.
-  const openTask = (task) => {
-    const item = (items || []).find((x) => x.id === task.item_id);
-    if (item) setListingItem(item);
-    else toast.info("Der Posten ist gerade herausgefiltert — Typ-Filter auf „Alle“ stellen");
   };
 
   // "Naechste 3": derselbe Weg wie "Verkaufen > Inserat vorbereiten" am Posten.
@@ -401,9 +406,14 @@ export default function Inventar() {
         onShowWithoutLocation={() => showOnly({ location: "without" })}
         onShowReady={() => showOnly({ listing: "ready" })}
         onPrepareCandidate={prepareCandidate}
-        onOpenTask={openTask}
         preparingId={preparingId}
       />
+
+      {linkedId && items && !openListingItem && (
+        <p role="status" className="mb-4 bg-bg-card border border-border rounded-xl p-4 text-sm text-text-secondary">
+          Der verlinkte Posten ist nicht mehr im Bestand.
+        </p>
+      )}
 
       <InventoryFilters
         typeFilter={typeFilter}
@@ -502,10 +512,13 @@ export default function Inventar() {
         />
       )}
 
-      {listingItem && (
+      {openListingItem && (
         <ListingManager
-          item={listingItem}
-          onClose={() => setListingItem(null)}
+          item={openListingItem}
+          onClose={() => {
+            setListingItem(null);
+            setLinkedId(null);
+          }}
           onChanged={() => {
             queryClient.invalidateQueries({ queryKey: ["inventory"] });
             queryClient.invalidateQueries({ queryKey: ["portfolio"] });
