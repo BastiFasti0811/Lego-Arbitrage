@@ -87,6 +87,7 @@ it("zeigt Kleinanzeigen-Versand getrennt, ohne Empfehlung", async () => {
   expect(row).toHaveTextContent("Hermes Päckchen");
   expect(row).toHaveTextContent("Paketshop / Packstation");
   expect(row).not.toHaveTextContent("empfohlen");
+  expect(row).toHaveTextContent("Haftung 50 € (angenommen)");
   expect(table).toHaveTextContent("zahlt der Käufer");
 });
 
@@ -170,9 +171,14 @@ it("fragt am Posten nach fehlenden Maßen und speichert sie", async () => {
 
 it("nennt am Posten den günstigsten Kleinanzeigen-Versand für den Anzeigentext", async () => {
   const ka = tariff("HERMES", "Päckchen", 3.7, { channel: "KLEINANZEIGEN", delivery: "SHOP", liability_eur: 50 });
-  api.itemShipping.mockResolvedValue({ source: "MANUAL", source_url: null, comparison: { ...comparison, kleinanzeigen: [ka] } });
+  const sPaket = tariff("HERMES", "S-Paket", 4.5, { channel: "KLEINANZEIGEN", delivery: "SHOP" });
+  // Der Server waehlt nach Haftung fuer den Artikelwert, der Dialog zeigt seine Wahl.
+  api.itemShipping.mockResolvedValue({
+    source: "MANUAL", source_url: null,
+    comparison: { ...comparison, kleinanzeigen: [ka, sPaket], kleinanzeigen_pick: sPaket },
+  });
   show(<ShippingPanel item={{ id: 7 }} value={50} />);
-  expect(await screen.findByText(/Über Kleinanzeigen ab 3,70 €/)).toHaveTextContent(
-    "Über Kleinanzeigen ab 3,70 € (Hermes Päckchen, Paketshop / Packstation), zahlt der Käufer",
+  expect(await screen.findByText(/Über Kleinanzeigen ab 4,50 €/)).toHaveTextContent(
+    "Über Kleinanzeigen ab 4,50 € (Hermes S-Paket, Paketshop / Packstation), zahlt der Käufer",
   );
 });

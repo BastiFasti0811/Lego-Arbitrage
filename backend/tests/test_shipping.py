@@ -170,6 +170,18 @@ def test_kleinanzeigen_stays_out_of_options_recommendation_and_cost():
     assert without.kleinanzeigen == []
 
 
+def test_kleinanzeigen_pick_needs_liability_for_the_value():
+    def pick(value):
+        tariff = compare(DEFAULT_TARIFFS, SMALL, KA_DAY, value).kleinanzeigen_pick
+        return (tariff.name, tariff.delivery.value, tariff.price_eur)
+
+    assert pick(None) == ("Päckchen", "SHOP", 3.70)
+    assert pick(40) == ("Päckchen", "SHOP", 3.70)
+    # 300-€-Set: Das Päckchen haftet nur bis 50 €, das S-Paket bis 500 €.
+    assert pick(300) == ("S-Paket", "SHOP", 4.50)
+    assert pick(5000) == ("S-Paket", "SHOP", 4.50)  # gefordert werden hoechstens 500 €
+
+
 def test_kleinanzeigen_starts_on_the_day_it_was_read():
     assert compare(DEFAULT_TARIFFS, SMALL, TODAY).kleinanzeigen == []
 
@@ -280,6 +292,7 @@ async def test_compare_endpoint(client):
     assert [row["carrier"] for row in body["recommended"]] == ["GLS", "DPD", "DHL"]
     assert body["options"][0]["checked_on"] == "2026-12-25"
     assert body["kleinanzeigen"] == []  # Kleinanzeigen-Tarife gelten erst ab 30.12.2026
+    assert body["kleinanzeigen_pick"] is None
 
 
 @pytest.mark.parametrize("bad", [{"length_cm": 0}, {"weight_kg": -1}, {"height_cm": "nan"}, {"width_cm": 9999}])

@@ -153,6 +153,8 @@ class Comparison:
     # Passende Klassen ueber Kleinanzeigen, guenstigste zuerst. Zahlt der Kaeufer,
     # deshalb weder in der Empfehlung noch in `cost`.
     kleinanzeigen: list[Tariff] = field(default_factory=list)
+    # Fuer den Anzeigentext: die guenstigste davon mit Verfolgung und genug Haftung.
+    kleinanzeigen_pick: Tariff | None = None
 
     @property
     def cost(self) -> float | None:
@@ -208,6 +210,9 @@ def compare(tariffs: Iterable[Tariff], parcel: Parcel, day: date, value_eur: flo
     for tariff in options:  # guenstigste zuerst, der erste Treffer je Anbieter zaehlt
         if tariff.delivery == Delivery.HOME and tariff.tracked and tariff.liability_eur >= needed:
             cheapest.setdefault(tariff.carrier, tariff)
+    kleinanzeigen_pick = next(
+        (tariff for tariff in kleinanzeigen if tariff.tracked and tariff.liability_eur >= needed), None
+    )
     dhl = cheapest.pop(Carrier.DHL, None)
     recommended = list(cheapest.values())[:CHEAPEST_OTHERS]
     if dhl is not None:
@@ -221,6 +226,7 @@ def compare(tariffs: Iterable[Tariff], parcel: Parcel, day: date, value_eur: flo
         and value_eur is not None
         and all(tariff.liability_eur < value_eur for tariff in recommended),
         kleinanzeigen=kleinanzeigen,
+        kleinanzeigen_pick=kleinanzeigen_pick,
     )
 
 

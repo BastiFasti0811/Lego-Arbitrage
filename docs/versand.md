@@ -12,6 +12,8 @@ Seite „Versand“, Abschnitt „Preistabelle“:
 
 Der bearbeitete Stand liegt als JSON in `app_settings` (`shipping_tariffs`) und ersetzt die Vorgabe **vollständig**. Wer die Vorgabe im Code ändert, ändert damit nichts, solange eine Bearbeitung gespeichert ist.
 
+Seit #38 enthält jede gespeicherte Zeile das Feld `channel`. Code von vor #38 lehnt eine solche Tabelle ab und fällt auf seine Vorgabe zurück. Nach einem Rollback gilt also wieder die alte Vorgabe, bis wieder neuer Code läuft.
+
 ## Quellen, abgelesen am 25.12.2026
 
 Inland, Privatkunde, online bezahlt, Abgabe im Shop. Abholung, Inselzuschläge und Sperrgut fehlen. Ausnahme: Das Hermes XL-Paket (28,99 €) gibt es nur mit Abholung, sie ist wie der Sperrgutzuschlag im Preis enthalten.
@@ -34,7 +36,7 @@ Quelle: [Kleinanzeigen-Hilfe, „Wie viel kostet die Lieferung …“](https://h
 
 - **DHL:** nur Pakete, kein Päckchen. S 6,19 € (2 kg, 60 × 30 × 15 cm), M 7,69 € (5 kg), L 10,49 € (10 kg), XL 18,99 € (31,5 kg). Bei M und L steht neben 120 × 60 × 60 cm ein Sternchen ohne Text auf der Seite. Wir lesen es wie bei DHL selbst als Gurtmaß 300 cm.
 - **Hermes:** Päckchen, S-, M- und L-Paket, jeweils bis 25 kg. Zustellung in den PaketShop 3,70 €, 4,50 €, 5,90 € oder 9,90 €. An die Haustür gilt der Online-Preis, weil das Label online in Kleinanzeigen entsteht: 4,89 €, 5,49 €, 6,99 € oder 10,99 €.
-- **Haftung:** Die Seite nennt keine. Eingetragen ist die des Direktversands (Hermes-Päckchen 50 €, sonst 500 €). Das ist eine Annahme.
+- **Haftung:** Die Seite nennt keine. Eingetragen ist die des Direktversands (Hermes-Päckchen 50 €, sonst 500 €). Das ist eine Annahme, der Vergleich kennzeichnet sie mit „(angenommen)“. Der Hinweis im Listing-Dialog nennt die günstigste Klasse mit Verfolgung und genug Haftung für den Artikelwert (höchstens 500 € gefordert). Bei einem 300-€-Set ist das das S-Paket für 4,50 €, nicht das Päckchen.
 - **Wer zahlt:** Bei „Sicher bezahlen“ trägt laut Kleinanzeigen immer der Käufer den Versand. Deshalb zählen diese Preise nicht für Empfehlung, Untergrenze und Schmerzgrenze. Sie stehen getrennt im Vergleich und im Listing-Dialog („Über Kleinanzeigen ab …“), als Wert für den Anzeigentext.
 - **Nicht erfasst:** die [reduzierte Hermes-Aktion](https://themen.kleinanzeigen.de/reduzierter-hermes-versand/). Sie gilt nur in vier Kategorien ohne Spielzeug, und laut Teilnahmebedingungen lief sie bis 31.01.2026.
 - Ob Kleinanzeigen die DHL-Preise zum 01.01.2027 anhebt, nennt die Seite nicht. Eine Änderung trägt man über „Neuer Preis“ im Reiter „Kleinanzeigen“ ein.

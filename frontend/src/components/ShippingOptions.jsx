@@ -4,7 +4,11 @@ import {
 
 function Service({ tariff }) {
   if (!tariff.tracked) return "ohne Sendungsverfolgung";
-  return tariff.liability_eur > 0 ? `verfolgt, Haftung ${formatNumber(tariff.liability_eur)} €` : "verfolgt, ohne Haftung";
+  // Ueber Kleinanzeigen nennt die Quelle keine Haftung, eingetragen ist die des Direktversands.
+  const assumed = tariff.channel === "KLEINANZEIGEN" ? " (angenommen)" : "";
+  return tariff.liability_eur > 0
+    ? `verfolgt, Haftung ${formatNumber(tariff.liability_eur)} €${assumed}`
+    : "verfolgt, ohne Haftung";
 }
 
 function OptionTable({ tariffs, recommended, caption, delivery = false }) {

@@ -50,6 +50,7 @@ class ComparisonResponse(BaseModel):
     liability_short: bool
     cost: float | None
     kleinanzeigen: list[Tariff]  # ueber Kleinanzeigen, Kaeufer zahlt
+    kleinanzeigen_pick: Tariff | None  # guenstigste davon mit genug Haftung fuer den Artikelwert
 
 
 class ExampleResponse(BaseModel):
@@ -109,6 +110,7 @@ def _to_response(parcel: Parcel, comparison: Comparison, day: date) -> Compariso
         liability_short=comparison.liability_short,
         cost=comparison.cost,
         kleinanzeigen=comparison.kleinanzeigen,
+        kleinanzeigen_pick=comparison.kleinanzeigen_pick,
     )
 
 

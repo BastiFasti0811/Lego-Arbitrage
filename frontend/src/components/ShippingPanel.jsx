@@ -59,11 +59,11 @@ export default function ShippingPanel({ item, value }) {
                 .join(" · ")}
             </p>
           )}
-          {comparison.kleinanzeigen?.length > 0 && (
+          {comparison.kleinanzeigen_pick && (
             <p className="text-xs text-text-secondary">
-              Über Kleinanzeigen ab {formatPrice(comparison.kleinanzeigen[0].price_eur)} (
-              {CARRIER_LABELS[comparison.kleinanzeigen[0].carrier]} {comparison.kleinanzeigen[0].name},{" "}
-              {DELIVERY_LABELS[comparison.kleinanzeigen[0].delivery]}), zahlt der Käufer
+              Über Kleinanzeigen ab {formatPrice(comparison.kleinanzeigen_pick.price_eur)} (
+              {CARRIER_LABELS[comparison.kleinanzeigen_pick.carrier]} {comparison.kleinanzeigen_pick.name},{" "}
+              {DELIVERY_LABELS[comparison.kleinanzeigen_pick.delivery]}), zahlt der Käufer
             </p>
           )}
           <details className="text-xs text-text-secondary">
