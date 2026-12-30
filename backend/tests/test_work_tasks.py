@@ -151,6 +151,18 @@ async def test_ready_drafts_with_the_highest_price_come_first(sessions, client):
     assert [t["payload"]["price"] for t in tasks] == [200.0, 100.0, 50.0]
 
 
+async def test_posting_order_ignores_which_sync_created_the_task(sessions, client):
+    draft = {"status": "DRAFT", "listed_days_ago": None}
+    ready = {"title": "Radio", "body": "Radio, gebraucht und funktionsfähig. Abholung oder Versand."}
+    for price in (20.0, 200.0, 100.0):
+        await _add(sessions, _listing(**draft, **ready, current_price=price), photo=True, location_box="B01")
+        await client.get("/api/dashboard")  # je Entwurf ein eigener Abgleich, also ein eigenes due_at
+    await _add(sessions, _listing(**draft, current_price=900.0))  # unvollstaendig: trotz Preis zuletzt
+
+    tasks = (await client.get("/api/dashboard")).json()["tasks"]
+    assert [t["payload"]["price"] for t in tasks] == [200.0, 100.0, 20.0, 900.0]
+
+
 async def test_price_suggestion_is_one_task_that_follows_the_snooze(sessions):
     suggested = datetime.now(UTC) - timedelta(hours=1)
     await _add(sessions, _listing(suggested_price=95.0, suggestion_reason="21 Tage", suggestion_at=suggested))
