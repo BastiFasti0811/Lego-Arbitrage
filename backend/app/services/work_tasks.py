@@ -229,10 +229,15 @@ async def sync_tasks(session: AsyncSession, now: datetime) -> SyncResult:
         result.open_tasks.append(task)
         result.opened += 1
     await session.flush()
-    result.open_tasks.sort(
-        key=lambda t: (as_utc(t.due_at) > now, t.priority, as_utc(t.due_at), -(t.payload.get("price") or 0), t.id)
-    )
+    result.open_tasks.sort(key=lambda t: _sort_key(t, now))
     return result
+
+
+def _sort_key(task: WorkTask, now: datetime) -> tuple:
+    due_at = as_utc(task.due_at)
+    # Beim Einstellen ist due_at nur der Abgleich, der die Aufgabe angelegt hat: Der Preis zaehlt.
+    rank = datetime.min.replace(tzinfo=UTC) if task.kind == TaskKind.KLEINANZEIGEN_EINSTELLEN.value else due_at
+    return due_at > now, task.priority, rank, -(task.payload.get("price") or 0), task.id
 
 
 def _close(task: WorkTask, now: datetime, actor: Actor, resolution: str | None = None) -> None:
