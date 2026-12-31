@@ -11,7 +11,7 @@ const REQUIRED_NUMBERS = ["price_eur", "max_weight_kg", "liability_eur"];
 const OPTIONAL_NUMBERS = LIMIT_FIELDS.map(({ key }) => key);
 
 export const NEW_TARIFF = {
-  carrier: "DHL", name: "", delivery: "HOME", price_eur: null, max_weight_kg: null, max_length_cm: null,
+  carrier: "DHL", channel: "DIRECT", name: "", delivery: "HOME", price_eur: null, max_weight_kg: null, max_length_cm: null,
   max_width_cm: null, max_height_cm: null, max_longest_plus_shortest_cm: null, max_girth_cm: null,
   tracked: true, liability_eur: 500, valid_from: null, valid_to: null, source_url: "", checked_on: null, note: null,
 };

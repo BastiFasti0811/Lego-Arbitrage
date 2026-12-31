@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { EMPTY_PARCEL, formToParcel, parcelToForm } from "../lib/parcelForm";
-import { CARRIER_LABELS, formatParcel, formatPrice, useItemShipping } from "../lib/shipping";
+import { CARRIER_LABELS, DELIVERY_LABELS, formatParcel, formatPrice, useItemShipping } from "../lib/shipping";
 import ParcelFields from "./ParcelFields";
 import ShippingOptions from "./ShippingOptions";
 import { useToast } from "./toastContext";
@@ -57,6 +57,13 @@ export default function ShippingPanel({ item, value }) {
               {comparison.recommended
                 .map((t) => `${CARRIER_LABELS[t.carrier]} ${t.name} ${formatPrice(t.price_eur)}`)
                 .join(" · ")}
+            </p>
+          )}
+          {comparison.kleinanzeigen_pick && (
+            <p className="text-xs text-text-secondary">
+              Über Kleinanzeigen ab {formatPrice(comparison.kleinanzeigen_pick.price_eur)} (
+              {CARRIER_LABELS[comparison.kleinanzeigen_pick.carrier]} {comparison.kleinanzeigen_pick.name},{" "}
+              {DELIVERY_LABELS[comparison.kleinanzeigen_pick.delivery]}), zahlt der Käufer
             </p>
           )}
           <details className="text-xs text-text-secondary">
