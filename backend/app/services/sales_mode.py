@@ -95,8 +95,9 @@ COMMERCIAL_NOTE = (
 NOTES = {SalesMode.PRIVATE: PRIVATE_NOTE, SalesMode.COMMERCIAL: COMMERCIAL_NOTE}
 
 _WARRANTY = r"(?:garantie|gew(?:ä|ae)hrleistung|r(?:ü|ue)cknahme)"
-# Ein Satz, der beides nennt, in beliebiger Reihenfolge.
-_HAS_PRIVATE_NOTE = re.compile(rf"(?=[^.\n]*privatverkauf)(?=[^.\n]*{_WARRANTY})", re.IGNORECASE)
+# Ein Satz, der beides nennt, in beliebiger Reihenfolge. Nur am Satzanfang suchen: sonst liefe der
+# Vergleich an jeder Stelle erneut bis zum Satzende.
+_HAS_PRIVATE_NOTE = re.compile(rf"(?<![^.\n])(?=[^.\n]*privatverkauf)(?=[^.\n]*{_WARRANTY})", re.IGNORECASE)
 
 # Was der Wechsel auf gewerblich entfernt: nur ein vollstaendig bekannter Satz am Anfang eines
 # Absatzes. Ein Punkt allein beweist kein Satzende ("z.B.", "6.19 €"), deshalb wird nicht bis zum

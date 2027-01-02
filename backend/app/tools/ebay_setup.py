@@ -26,6 +26,7 @@ import asyncio
 import getpass
 import json
 import os
+import re
 import secrets
 import sys
 from datetime import UTC, datetime, timedelta
@@ -52,20 +53,24 @@ CATEGORY_TYPES = [{"name": "ALL_EXCLUDING_MOTORS_VEHICLES"}]
 def set_env_value(path: Path, key: str, value: str) -> None:
     """KEY=value in einer .env setzen oder anhaengen, Rest unveraendert.
 
+    Danach gibt es genau eine aktive Zeile: Die erste aktive wird ersetzt, weitere
+    fallen weg. Ohne aktive Zeile tritt der Wert an die Stelle der ersten
+    auskommentierten. Gross/klein zaehlt nicht, so liest auch `Settings` die Datei.
+
     Schreibt in place (kein Umbenennen): die Datei kann ein einzeln
     eingebundenes Docker-Volume sein, dort scheitert rename()."""
     if "\n" in value or "\r" in value:
         raise ValueError("Wert mit Zeilenumbruch")
     lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-    replaced = False
-    for index, line in enumerate(lines):
-        bare = line.strip().removeprefix("#").strip().removeprefix("export ").strip()
-        if bare.startswith(f"{key}="):
-            if not replaced:
-                lines[index] = f"{key}={value}"
-                replaced = True
-    if not replaced:
+    assignment = rf"(?:export\s+)?{re.escape(key)}\s*="
+    active = [i for i, line in enumerate(lines) if re.match(rf"\s*{assignment}", line, re.IGNORECASE)]
+    commented = [i for i, line in enumerate(lines) if re.match(rf"\s*#\s*{assignment}", line, re.IGNORECASE)]
+    if target := active[:1] or commented[:1]:
+        lines[target[0]] = f"{key}={value}"
+    else:
         lines.append(f"{key}={value}")
+    for index in reversed(active[1:]):
+        del lines[index]
     data = ("\n".join(lines) + "\n").encode("utf-8")
     # Erst Rechte, dann Inhalt: eine neue Datei ist nie lesbarer als 0600, und
     # fsync, damit ein Abbruch keine halb geschriebene .env hinterlaesst.

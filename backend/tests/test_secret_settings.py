@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app import logging_setup, runtime_settings
@@ -253,3 +254,12 @@ def test_access_log_args_and_stdlib_tracebacks_are_redacted():
     record = factory("celery", logging.ERROR, __file__, 1, "Task failed", (), info)
     line = logging.Formatter("%(message)s").format(record)
     assert SECRET not in line and "RuntimeError: password=<redacted>" in line
+
+
+def test_an_unknown_key_in_the_env_file_is_named_without_its_value(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("EBAY_REFRESH_TOKN=erfundener-wert\n")
+    with pytest.raises(ValidationError) as exc:
+        Settings(_env_file=env)
+    assert "ebay_refresh_tokn" in str(exc.value)
+    assert "erfundener-wert" not in str(exc.value)

@@ -46,7 +46,7 @@ from app.models.inventory import InventoryItem, InventoryItemType, InventoryStat
 from app.models.listing import OPEN_LISTING_STATUSES, Listing, ListingPlatform, ListingStatus
 from app.models.settings import AppSetting
 from app.services.ebay_api import EbayClient, EbayError, EbayInputError
-from app.services.listing_photos import export_photos
+from app.services.listing_photos import PhotoTooLargeError, export_photos
 from app.services.listing_prepare import ListingPrepareError, activate_draft, check_item_can_be_listed
 from app.services.official_image import sync_image_note
 from app.services.picking import pick_text, request_pick
@@ -254,7 +254,10 @@ async def upload_photos(client: EbayClient, item: InventoryItem, photo_root: Pat
     # Gleiche Aufbereitung wie fuer Kleinanzeigen: verkleinert, ohne EXIF (Aufnahmeort).
     with tempfile.TemporaryDirectory(prefix="ebay-photos-") as tmp:
         target = Path(tmp) / "photos"
-        paths = export_photos(item, photo_root, target, platform=ListingPlatform.EBAY.value)[:EBAY_MAX_PHOTOS]
+        try:
+            paths = export_photos(item, photo_root, target, platform=ListingPlatform.EBAY.value)[:EBAY_MAX_PHOTOS]
+        except PhotoTooLargeError as exc:
+            raise EbayInputError(exc.detail) from exc
         if not paths:
             raise EbayError("Keine Fotodatei gefunden — Fotos am Posten prüfen")
         if client.config.dry_run:

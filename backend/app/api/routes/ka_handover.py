@@ -17,6 +17,7 @@ from app.models import get_session
 from app.models.inventory import InventoryItem
 from app.models.listing import Listing
 from app.services.ka_handover import Handover, build_handover, build_zip, handover_filename
+from app.services.listing_photos import PhotoTooLargeError
 from app.services.listing_prepare import ListingPrepareError
 from app.services.pricing_rules import load_rules
 
@@ -63,6 +64,8 @@ async def download_handover(item_id: int, listing_id: int, session: AsyncSession
     handover, item = await _load(item_id, listing_id, session)
     try:
         content = await asyncio.to_thread(build_zip, handover, item, PHOTO_STORAGE_ROOT)
+    except PhotoTooLargeError as exc:
+        raise HTTPException(status_code=400, detail=exc.detail) from exc
     except (OSError, UnidentifiedImageError) as exc:
         logger.warning("ka_handover.photo_failed", item_id=item_id, listing_id=listing_id, error=str(exc))
         raise HTTPException(status_code=422, detail="Ein Foto lässt sich nicht lesen, Fotos am Posten prüfen") from exc

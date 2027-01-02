@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
+from dotenv import dotenv_values
 from fastapi import HTTPException
 from PIL import Image
 from sqlalchemy import create_engine, event
@@ -905,6 +906,30 @@ async def test_item_with_live_ebay_offer_cannot_be_deleted(db, fake, photo_root)
     with pytest.raises(HTTPException) as exc:
         await delete_inventory_item(item.id, session=db)
     assert exc.value.status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("# EBAY_REFRESH_TOKEN=\nA=1\nEBAY_REFRESH_TOKEN=alt\n",
+         "# EBAY_REFRESH_TOKEN=\nA=1\nEBAY_REFRESH_TOKEN=neu\n"),
+        ("EBAY_REFRESH_TOKEN=alt1\nA=1\nEBAY_REFRESH_TOKEN=alt2\n", "EBAY_REFRESH_TOKEN=neu\nA=1\n"),
+        ("A=1\nEBAY_REFRESH_TOKEN=alt\n", "A=1\nEBAY_REFRESH_TOKEN=neu\n"),
+        ("# EBAY_REFRESH_TOKEN=\nA=1\n", "EBAY_REFRESH_TOKEN=neu\nA=1\n"),
+        ("EBAY_REFRESH_TOKEN = alt1\nexport  EBAY_REFRESH_TOKEN=alt2\nebay_refresh_token=alt3\n",
+         "EBAY_REFRESH_TOKEN=neu\n"),
+        ("EBAY_REFRESH_TOKEN_OLD=x\n", "EBAY_REFRESH_TOKEN_OLD=x\nEBAY_REFRESH_TOKEN=neu\n"),
+    ],
+    ids=["comment-and-active", "two-active", "active", "comment", "spellings", "similar-key"],
+)
+def test_env_file_ends_with_exactly_one_active_line(tmp_path, before, after):
+    env = tmp_path / ".env"
+    env.write_text(before)
+    set_env_value(env, "EBAY_REFRESH_TOKEN", "neu")
+    assert env.read_text() == after
+    values = {key.lower(): value for key, value in dotenv_values(env).items()}
+    assert values["ebay_refresh_token"] == "neu"
+    assert stat.S_IMODE(os.stat(env).st_mode) == 0o600
 
 
 def test_env_file_handles_export_lines_and_new_file_is_0600(tmp_path):
