@@ -41,6 +41,10 @@ Jede Aktion lässt sich nach einem Fehler oder Timeout gefahrlos wiederholen: Ei
 
 eBay erlaubt 250 Änderungen je Angebot und Kalendertag ([Inventory API](https://developer.ebay.com/api-docs/sell/inventory/resources/inventory_item/methods/bulkUpdatePriceQuantity), abgerufen 25.12.2026), nennt aber keine Zeitzone. Die App zählt darum die übernommenen Preisänderungen der letzten 24 Stunden und lehnt die 251. mit 429 ab. Versuche, die mit einem Fehler endeten, zählt sie nicht mit.
 
+### Gleichzeitige Aktionen
+
+Solange ein Aufruf an eBay läuft, sind Posten und Listing gesperrt (`app/services/listing_lock.py`). Preis ändern, Teilen, Menge ändern, Verkaufen und Löschen warten so lange und prüfen danach den neuen Stand; nach dem Einstellen kommt beim Teilen, Ändern der Menge und Löschen also 409. Ein einzelner Aufruf bricht nach 30 Sekunden ab. Der Verkaufsabgleich sperrt erst nach der Abfrage und nur die betroffenen Posten. Neue Routen, die Status, Menge oder Preis prüfen und dann schreiben, nehmen dieselbe Sperre: erst der Posten, dann das Listing.
+
 ### Sendungsnummer
 
 In der App: „Verkäufe“ → am Posten „Sendungsnummer an eBay melden“ (nur bei Posten, die über die eBay-API verkauft sind). Bei einem Teilverkauf steht dasselbe Formular im Inventar unter „Listings“. Die App sucht die Bestellung über die SKU. Gibt es mehrere, nennt sie die Bestellnummern, und du trägst die richtige ein. Leerzeichen und Bindestriche fallen weg, weil eBay nur Buchstaben und Ziffern annimmt.

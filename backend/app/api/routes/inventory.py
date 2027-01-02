@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from PIL import Image
 from pydantic import BaseModel, BeforeValidator, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -63,6 +63,7 @@ from app.services.catalog import (
 )
 from app.services.ebay_listing import is_api_listing
 from app.services.goal_progress import lego_listing_counts
+from app.services.listing_lock import lock_item
 from app.services.official_image import fetch_official_image, sync_image_note
 from app.services.picking import request_pick
 from app.tasks.celery_app import celery_app
@@ -364,6 +365,15 @@ class AnalyzeResponse(BaseModel):
     ebay_error: str | None = None
 
 
+_VALUATION_START_LOCK = 5_000_114  # pg_advisory_xact_lock, nur fuer den Start des Bewertungslaufs
+
+
+async def _lock_valuation_start(session: AsyncSession) -> None:
+    """Pruefen und Anlegen laufen nacheinander, bis zum Commit. SQLite schreibt ohnehin einzeln."""
+    if session.get_bind().dialect.name == "postgresql":
+        await session.execute(select(func.pg_advisory_xact_lock(_VALUATION_START_LOCK)))
+
+
 def is_run_blocking(run, now: datetime) -> bool:
     """Ob ein vorhandener Lauf einen neuen Start verhindert.
 
@@ -516,7 +526,8 @@ async def lookup_by_set_number(
 
 @router.post("/valuation/run")
 async def start_valuation_run(session: AsyncSession = Depends(get_session)):
-    """Bewertung von Hand anstossen."""
+    """Bewertung von Hand anstossen. Gleichzeitige Klicks starten einen Lauf, die uebrigen bekommen 409."""
+    await _lock_valuation_start(session)
     now = datetime.now(UTC)
     latest = (
         await session.execute(
@@ -635,7 +646,7 @@ async def upload_inventory_photos(
     payload: InventoryPhotoUploadRequest,
     session: AsyncSession = Depends(get_session),
 ):
-    item = await _get_item(item_id, session)
+    item = await _lock_item(item_id, session)
     uploads = payload.photos or []
     if not uploads:
         raise HTTPException(status_code=400, detail="Keine Fotos übergeben")
@@ -807,7 +818,7 @@ async def update_inventory_item(
     data: InventoryUpdate,
     session: AsyncSession = Depends(get_session),
 ):
-    item = await _get_item(item_id, session)
+    item = await _lock_item(item_id, session)
     if item.item_type == InventoryItemType.LEGO.value and "product_group" in data.model_fields_set:
         raise HTTPException(status_code=400, detail="Warengruppe ist bei Lego-Artikeln fest 'Lego'")
     if "quantity" in data.model_fields_set and data.quantity != item.quantity and _has_live_ebay_offer(item):
@@ -997,15 +1008,23 @@ def close_sold_listing(item, sell_platform: str | None) -> list:
     return remaining
 
 
+def _already_sold(item: InventoryItem, sell_platform: str | None) -> str:
+    """Ein zweiter Verkauf ueber einen anderen Kanal ist kein Doppelklick: Ein Kaeufer geht leer aus."""
+    booked, wanted = (item.sell_platform or "").strip(), (sell_platform or "").strip()
+    if booked and wanted and booked.casefold() != wanted.casefold():
+        return f"Doppelt verkauft: schon über {booked} als verkauft eingetragen — einen der Käufer kontaktieren"
+    return "Item already sold"
+
+
 @router.post("/{item_id}/sell", response_model=InventoryResponse)
 async def mark_as_sold(
     item_id: int,
     data: SellRequest,
     session: AsyncSession = Depends(get_session),
 ):
-    item = await _get_item(item_id, session)
+    item = await _lock_item(item_id, session)
     if item.status == InventoryStatus.SOLD.value:
-        raise HTTPException(status_code=400, detail="Item already sold")
+        raise HTTPException(status_code=400, detail=_already_sold(item, data.sell_platform))
     if item.status == InventoryStatus.DRAFT.value:
         raise HTTPException(status_code=400, detail="Entwurf zuerst bestaetigen")
 
@@ -1076,7 +1095,7 @@ async def split_inventory_item(item_id: int, data: SplitRequest, session: AsyncS
 
     Kaufpreis und Versand gelten pro Stueck und bleiben auf beiden Teilen gleich.
     """
-    item = await _get_item(item_id, session)
+    item = await _lock_item(item_id, session)
     if item.status == InventoryStatus.SOLD.value:
         raise HTTPException(status_code=400, detail="Verkaufte Artikel lassen sich nicht teilen")
     if _has_live_ebay_offer(item):
@@ -1148,7 +1167,7 @@ async def split_inventory_item(item_id: int, data: SplitRequest, session: AsyncS
 
 @router.delete("/{item_id}")
 async def delete_inventory_item(item_id: int, session: AsyncSession = Depends(get_session)):
-    item = await _get_item(item_id, session)
+    item = await _lock_item(item_id, session)
     if _has_live_ebay_offer(item):
         # Ohne Zeile koennte der Verkaufsabgleich einen Kauf nicht mehr zuordnen.
         raise HTTPException(status_code=409, detail="Läuft auf eBay — erst das eBay-Angebot beenden, dann löschen")
@@ -1365,6 +1384,14 @@ async def _get_item(item_id: int, session: AsyncSession, *, fresh: bool = False)
     )
     item = result.scalar_one_or_none()
     if not item:
+        raise HTTPException(status_code=404, detail=f"Inventory item {item_id} not found")
+    return item
+
+
+async def _lock_item(item_id: int, session: AsyncSession) -> InventoryItem:
+    """Fuer Routen, die Status, Menge oder Fotos pruefen und dann schreiben."""
+    item = await lock_item(session, item_id)
+    if item is None:
         raise HTTPException(status_code=404, detail=f"Inventory item {item_id} not found")
     return item
 

@@ -204,8 +204,8 @@ async def _sales_mode() -> SalesMode:
 async def _with_listing(args) -> str:
     from app.api.routes.listings import PHOTO_STORAGE_ROOT
     from app.models.base import async_session
-    from app.models.inventory import InventoryItem
     from app.models.listing import Listing
+    from app.services.listing_lock import lock_listing
     from app.services.pricing_rules import load_rules
     from app.services.shipping import shipping_cost_for
     from app.tasks.ebay_sync import report
@@ -213,10 +213,10 @@ async def _with_listing(args) -> str:
     listing_id, action = args.listing_id, args.command
     found = ebay_listing.SyncResult()
     async with async_session() as session:
-        listing = (await session.execute(select(Listing).where(Listing.id == listing_id))).scalar_one_or_none()
-        if listing is None:
+        item_id = (await session.execute(select(Listing.item_id).where(Listing.id == listing_id))).scalar_one_or_none()
+        item, listing = await lock_listing(session, item_id, listing_id) if item_id is not None else (None, None)
+        if item is None or listing is None:
             raise EbayError(f"Listing {listing_id} nicht gefunden")
-        item = (await session.execute(select(InventoryItem).where(InventoryItem.id == listing.item_id))).scalar_one()
         async with EbayClient(EbayConfig.from_settings(), confirmed=args.confirm) as client:
             try:
                 if action == "publish":

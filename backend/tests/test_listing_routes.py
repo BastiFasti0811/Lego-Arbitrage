@@ -47,15 +47,15 @@ def _default_pricing_rules(monkeypatch):
 
 
 class _FakeSession:
-    """Fake session for the listing routes: one execute() per _get_item/_get_listing
-    call, plus add/commit/rollback/refresh tracking. commit_error lets a test make
-    commit() raise, e.g. to simulate the DB partial-unique-index race.
+    """Fake session for the listing routes: one execute() per _lock_item call
+    (two per _lock_listing: first the item, then the listing), plus
+    add/commit/rollback/refresh tracking. commit_error lets a test make commit() raise,
+    e.g. to simulate the DB partial-unique-index race.
 
     fetch_result is returned for every execute() call — enough for routes that
-    only look up one row. refresh_listing_text looks up the listing and then
-    the item (two separate queries, since Listing.item isn't eager-loaded and
-    async lazy-loading isn't available) — pass fetch_results as an ordered list
-    for that case; each execute() call pops the next entry."""
+    only look up one row. Routes that lock a listing look up the item and then
+    the listing — pass fetch_results as an ordered list for that case; each
+    execute() call pops the next entry."""
 
     def __init__(self, fetch_result=None, *, fetch_results: list | None = None, commit_error: Exception | None = None):
         self._fetch_result = fetch_result
@@ -559,7 +559,7 @@ async def test_prepare_translates_integrity_error_to_400(monkeypatch):
 @pytest.mark.asyncio
 async def test_activate_uses_draft_price_today_and_default_floor():
     draft = _listing(status=ListingStatus.DRAFT.value, current_price=60.0, min_price=None, title="T", body="B")
-    session = _FakeSession(fetch_results=[draft, _item()])
+    session = _FakeSession(fetch_results=[_item(), draft])
 
     response = await activate_listing(
         item_id=1,
@@ -583,7 +583,7 @@ async def test_activate_accepts_explicit_price_and_date():
     from datetime import date
 
     draft = _listing(status=ListingStatus.DRAFT.value, current_price=60.0, min_price=None)
-    session = _FakeSession(fetch_results=[draft, _item()])
+    session = _FakeSession(fetch_results=[_item(), draft])
 
     response = await activate_listing(
         item_id=1,
@@ -610,7 +610,7 @@ async def test_activate_accepts_explicit_price_and_date():
 )
 async def test_activate_rejects_urls_that_do_not_belong_to_the_platform(url):
     draft = _listing(status=ListingStatus.DRAFT.value, current_price=60.0, min_price=None)
-    session = _FakeSession(fetch_results=[draft, _item()])
+    session = _FakeSession(fetch_results=[_item(), draft])
 
     with pytest.raises(HTTPException) as exc_info:
         await activate_listing(item_id=1, listing_id=1, data=ListingActivateRequest(url=url), session=session)
@@ -623,7 +623,7 @@ async def test_activate_rejects_urls_that_do_not_belong_to_the_platform(url):
 @pytest.mark.asyncio
 async def test_activate_accepts_ebay_url_for_ebay_draft():
     draft = _listing(platform="EBAY", status=ListingStatus.DRAFT.value, current_price=80.0, min_price=None)
-    session = _FakeSession(fetch_results=[draft, _item()])
+    session = _FakeSession(fetch_results=[_item(), draft])
 
     response = await activate_listing(
         item_id=1, listing_id=1, data=ListingActivateRequest(url="https://www.ebay.de/itm/1234567"), session=session
@@ -651,7 +651,7 @@ async def test_activate_rejects_non_draft_listing():
 @pytest.mark.asyncio
 async def test_activate_rejects_draft_without_price():
     draft = _listing(status=ListingStatus.DRAFT.value, current_price=None, min_price=None)
-    session = _FakeSession(fetch_results=[draft, _item()])
+    session = _FakeSession(fetch_results=[_item(), draft])
 
     with pytest.raises(HTTPException) as exc_info:
         await activate_listing(
@@ -668,7 +668,7 @@ async def test_activate_rejects_draft_without_price():
 @pytest.mark.asyncio
 async def test_activate_rejects_sold_item():
     draft = _listing(status=ListingStatus.DRAFT.value, current_price=60.0, min_price=None)
-    session = _FakeSession(fetch_results=[draft, _item(status="SOLD")])
+    session = _FakeSession(fetch_results=[_item(status="SOLD"), draft])
 
     with pytest.raises(HTTPException) as exc_info:
         await activate_listing(
@@ -702,7 +702,7 @@ async def test_refresh_text_rejects_ended_listing():
 async def test_refresh_text_rejects_sold_item(monkeypatch):
     listing = _listing(status=ListingStatus.ACTIVE.value, current_price=80.0)
     item = _item(status="SOLD")
-    session = _FakeSession(fetch_results=[listing, item])
+    session = _FakeSession(fetch_results=[item, listing])
     fake = _FakeProvider(text=ListingText(title="x", body="y", platform_category="z"))
     monkeypatch.setattr("app.services.listing_prepare.get_provider", lambda: fake)
 
@@ -717,7 +717,7 @@ async def test_refresh_text_rejects_sold_item(monkeypatch):
 async def test_refresh_text_uses_current_price_for_active_listing(monkeypatch):
     listing = _listing(status=ListingStatus.ACTIVE.value, current_price=80.0, title="Alt", body="Alt")
     item = _item()
-    session = _FakeSession(fetch_results=[listing, item])
+    session = _FakeSession(fetch_results=[item, listing])
     fake = _FakeProvider(text=ListingText(title="Neu", body="Neuer Text", platform_category="Kategorie"))
     monkeypatch.setattr("app.services.listing_prepare.get_provider", lambda: fake)
 
@@ -734,7 +734,7 @@ async def test_refresh_text_uses_current_price_for_active_listing(monkeypatch):
 async def test_refresh_text_falls_back_to_market_price_for_draft_listing(monkeypatch):
     listing = _listing(status=ListingStatus.DRAFT.value, current_price=None, min_price=None)
     item = _item(current_market_price=99.0)
-    session = _FakeSession(fetch_results=[listing, item, None])
+    session = _FakeSession(fetch_results=[item, listing, None])
     fake = _FakeProvider(text=ListingText(title="Neu", body="Neuer Text", platform_category="Kategorie"))
     monkeypatch.setattr("app.services.listing_prepare.get_provider", lambda: fake)
 
@@ -748,7 +748,7 @@ async def test_refresh_text_falls_back_to_market_price_for_draft_listing(monkeyp
 async def test_refresh_text_without_any_price_source_is_400(monkeypatch):
     listing = _listing(status=ListingStatus.DRAFT.value, current_price=None, min_price=None)
     item = _item()
-    session = _FakeSession(fetch_results=[listing, item])
+    session = _FakeSession(fetch_results=[item, listing])
     fake = _FakeProvider(text=ListingText(title="x", body="y", platform_category="z"))
     monkeypatch.setattr("app.services.listing_prepare.get_provider", lambda: fake)
 
@@ -763,7 +763,7 @@ async def test_refresh_text_without_any_price_source_is_400(monkeypatch):
 async def test_refresh_text_maps_provider_error_to_503(monkeypatch):
     listing = _listing(status=ListingStatus.ACTIVE.value, current_price=80.0)
     item = _item()
-    session = _FakeSession(fetch_results=[listing, item])
+    session = _FakeSession(fetch_results=[item, listing])
     fake = _FakeProvider(exc=AIProviderError("KI-Dienst nicht erreichbar"))
     monkeypatch.setattr("app.services.listing_prepare.get_provider", lambda: fake)
 
@@ -964,7 +964,7 @@ async def test_prepare_truncates_ai_title_to_column_length(monkeypatch):
 async def test_refresh_text_truncates_ai_title_to_column_length(monkeypatch):
     listing = _listing(status=ListingStatus.ACTIVE.value, current_price=80.0)
     item = _item()
-    session = _FakeSession(fetch_results=[listing, item])
+    session = _FakeSession(fetch_results=[item, listing])
     fake = _FakeProvider(text=ListingText(title="X" * 150, body="B", platform_category="K"))
     monkeypatch.setattr("app.services.listing_prepare.get_provider", lambda: fake)
 
@@ -1032,7 +1032,7 @@ async def test_refresh_text_uses_draft_price_suggestion(monkeypatch):
     """Ein vorbereiteter Entwurf traegt seinen Preis; der neue Text nennt denselben."""
     listing = _listing(status=ListingStatus.DRAFT.value, current_price=42.0, min_price=None)
     item = _item(current_market_price=99.0)
-    session = _FakeSession(fetch_results=[listing, item, None])
+    session = _FakeSession(fetch_results=[item, listing, None])
     fake = _FakeProvider(text=ListingText(title="T", body="B", platform_category="K"))
     monkeypatch.setattr("app.services.listing_prepare.get_provider", lambda: fake)
 
