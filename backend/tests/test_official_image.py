@@ -28,7 +28,7 @@ from app.services.ebay_api import EbayInputError
 from app.services.ka_handover import NO_PHOTOS, build_handover, build_zip
 from app.services.listing_photos import export_photos
 from app.services.listing_rules import KA_BODY_MAX
-from app.services.official_image import length_problem, with_image_note
+from app.services.official_image import length_problem, split_image_note, with_image_note
 from app.services.sales_cockpit import has_photo
 from app.services.sales_mode import COMMERCIAL_NOTE, SalesMode
 
@@ -456,6 +456,21 @@ async def test_handover_package_without_own_files_has_no_official_image(sessions
 
 
 # ── Bildpipeline ─────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("body", "text", "note"),
+    [
+        ("Falke. \n\n{n} (Quelle: A).", "Falke.", "{n} (Quelle: A)."),
+        ("Falke.\n\n{n} A.\n\nVersand.", "Falke.\n\nVersand.", "{n} A."),
+        ("Falke.\n{n} A.\n \n{n} B.\nEnde ", "Falke.\nEnde ", "{n} A."),
+        ("  {n} A.", "", "{n} A."),
+        ("Falke. \n", "Falke. \n", ""),
+    ],
+)
+def test_split_removes_every_note_with_the_space_before_it(body, text, note):
+    start = "Hinweis: Das letzte Bild ist ein offizielles Produktbild"
+    assert split_image_note(body.format(n=start)) == (text, note.format(n=start))
 
 
 @pytest.mark.parametrize("size", [(300, 900), (900, 300), (4000, 4000), (40, 30)])

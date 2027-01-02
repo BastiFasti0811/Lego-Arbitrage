@@ -20,10 +20,12 @@ def prepare_photo(path: Path, media_type: str | None) -> tuple[bytes, str]:
     Pillow auf maximal 1600 px verkleinert und als JPEG (q=85) neu
     komprimiert. Sonst kommen die Original-Bytes unveraendert zurueck.
     """
-    from PIL import Image, ImageOps  # Import-Kosten: nur beim tatsaechlichen Aufruf laden
+    from PIL import ImageOps  # Import-Kosten: nur beim tatsaechlichen Aufruf laden
+
+    from app.imaging import open_image
 
     file_size = path.stat().st_size
-    with Image.open(path) as im:
+    with open_image(path) as im:
         if max(im.size) <= _MAX_DIMENSION and file_size <= _MAX_BYTES:
             fallback_type = f"image/{(im.format or 'jpeg').lower()}"
             return path.read_bytes(), media_type or fallback_type

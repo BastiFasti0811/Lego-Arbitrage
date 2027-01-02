@@ -3,6 +3,7 @@
 from base64 import b64decode
 from binascii import Error as BinasciiError
 from datetime import UTC, date, datetime, timedelta
+from io import BytesIO
 from pathlib import Path
 from shutil import copy2, rmtree
 from typing import Annotated
@@ -34,6 +35,7 @@ from app.domain.stock_location import (
 )
 from app.engine.market_consensus import PriceBasis
 from app.engine.roi_calculator import calculate_realized_sale
+from app.imaging import TOO_MANY_PIXELS, open_image
 from app.models import AnalysisHistoryEntry, DealFeedback, LegoSet, get_session
 from app.models.inventory import (
     LEGO_PRODUCT_GROUP,
@@ -1401,6 +1403,14 @@ def _decode_photo_payload(upload: InventoryPhotoUpload) -> tuple[str, bytes]:
             status_code=400,
             detail=f"Foto {upload.filename} ist zu groß (max. {MAX_PHOTO_BYTES // (1024 * 1024)} MB)",
         )
+
+    # Nur die Pixelzahl aus dem Dateikopf. Formate, die Pillow nicht liest, bleiben wie bisher erlaubt.
+    try:
+        open_image(BytesIO(raw_bytes)).close()
+    except Image.DecompressionBombError as exc:
+        raise HTTPException(status_code=422, detail=f"Foto {upload.filename} {TOO_MANY_PIXELS}") from exc
+    except (OSError, ValueError, NotImplementedError):
+        pass
 
     return content_type, raw_bytes
 

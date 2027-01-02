@@ -11,7 +11,7 @@ import re
 from PIL import Image
 
 from app.domain.photos import allows_official_image, official_photo, own_photos
-from app.imaging import square_on_white
+from app.imaging import open_image, square_on_white
 from app.models.inventory import InventoryItem
 from app.models.listing import Listing, ListingPlatform
 from app.services.catalog import CatalogError, CatalogImage, CatalogNotFoundError, CatalogProvider
@@ -20,12 +20,12 @@ from app.services.listing_rules import KA_BODY_MAX
 JPEG_QUALITY = 88
 
 _NOTE_START = "Hinweis: Das letzte Bild ist ein offizielles Produktbild"
-_NOTE = re.compile(rf"\s*{re.escape(_NOTE_START)}[^\n]*")
+_NOTE = re.compile(rf"{re.escape(_NOTE_START)}[^\n]*")
 
 
 def _to_listing_jpeg(content: bytes) -> bytes:
     try:
-        with Image.open(io.BytesIO(content)) as source:
+        with open_image(io.BytesIO(content)) as source:
             image = square_on_white(source)
     except (OSError, Image.DecompressionBombError) as exc:
         raise CatalogError("Der Katalog hat kein lesbares Bild geliefert") from exc
@@ -47,7 +47,11 @@ async def fetch_official_image(catalog: CatalogProvider, set_number: str) -> tup
 def split_image_note(body: str) -> tuple[str, str]:
     """Anzeigentext ohne Hinweis und der Hinweis selbst (leer, wenn keiner drinsteht)."""
     match = _NOTE.search(body)
-    return _NOTE.sub("", body), match.group().strip() if match else ""
+    if match is None:
+        return body, ""
+    # Leerraum vor jedem Hinweis faellt mit weg. Per rstrip, nicht im Muster: das liefe quadratisch.
+    *before, rest = _NOTE.split(body)
+    return "".join(part.rstrip() for part in before) + rest, match.group().strip()
 
 
 def with_image_note(body: str | None, item: InventoryItem, platform: str) -> str | None:

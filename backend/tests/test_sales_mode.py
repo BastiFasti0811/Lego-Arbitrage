@@ -20,7 +20,7 @@ from app.services import ebay_listing, listing_prepare
 from app.services.ebay_api import EbayClient, EbayError, EbayInputError
 from app.services.ka_handover import build_handover, missing_parts
 from app.services.listing_rules import KA_BODY_MAX, cost_floor
-from app.services.official_image import with_image_note
+from app.services.official_image import split_image_note, with_image_note
 from app.services.pricing_rules import PricingRules, load_rules
 from app.services.sales_cockpit import load_cockpit
 from app.services.sales_mode import (
@@ -310,6 +310,30 @@ def test_exclusion_check_stays_fast_on_long_texts():
     started = time.perf_counter()
     text_problem(f"{VETTED}\n{text}", COMMERCIAL)
     assert time.perf_counter() - started < 1
+
+
+@pytest.mark.parametrize("body", ["x" + " " * 24_000 + "x", "x" * 24_000, "privatverkauf " * 1_700])
+def test_notes_are_found_fast_in_long_texts(body):
+    started = time.perf_counter()
+    with_sales_note(body, PRIVATE)
+    split_image_note(body)
+    assert time.perf_counter() - started < 0.05
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Falke. Dies ist ein Privatverkauf ohne Garantie",
+        "Falke.\nKeine Rücknahme, da Privatverkauf.",
+        "Privatverkauf: keine Gewährleistung",
+    ],
+)
+def test_private_note_is_found_anywhere_in_the_text(body):
+    assert with_sales_note(body, PRIVATE) == body
+
+
+def test_private_note_needs_both_words_in_one_sentence():
+    assert with_sales_note("Privatverkauf. Keine Garantie", PRIVATE).endswith(PRIVATE_NOTE)
 
 
 def test_vetted_legal_text_is_never_deleted():

@@ -9,6 +9,7 @@ import structlog
 from PIL import Image, ImageOps
 
 from app.domain.photos import is_official, photos_for_listing
+from app.imaging import TOO_MANY_PIXELS, open_image
 from app.models.inventory import InventoryItem
 from app.models.listing import ListingPlatform
 
@@ -17,6 +18,14 @@ logger = structlog.get_logger()
 MAX_PHOTOS = 10
 PHOTO_MAX_DIMENSION = 1600
 PHOTO_JPEG_QUALITY = 85
+
+
+class PhotoTooLargeError(Exception):
+    """Ein Foto liegt ueber der Pixelgrenze. `detail` ist der Text fuer die App."""
+
+    def __init__(self, position: int):
+        self.detail = f"Foto {position} {TOO_MANY_PIXELS}, bitte am Posten durch ein kleineres ersetzen"
+        super().__init__(self.detail)
 
 
 def _flatten(img: Image.Image) -> Image.Image:
@@ -39,12 +48,13 @@ def export_photos(
     """Fotos in Anzeigen-Reihenfolge als 01.jpg, 02.jpg ... ablegen.
 
     Verkleinert und ohne Metadaten: in Handyfotos steckt der Aufnahmeort, und
-    der gehoert nicht in eine oeffentliche Anzeige."""
+    der gehoert nicht in eine oeffentliche Anzeige. Ein Foto ueber der Pixelgrenze
+    bricht mit `PhotoTooLargeError` ab."""
     if target_dir.exists():
         shutil.rmtree(target_dir)
     target_dir.mkdir(parents=True)
     written: list[Path] = []
-    for photo in photos_for_listing(item, platform):
+    for position, photo in enumerate(photos_for_listing(item, platform), start=1):
         if len(written) >= MAX_PHOTOS:
             break
         if is_official(photo) and not written:
@@ -53,7 +63,11 @@ def export_photos(
         if not source.exists():
             logger.warning("listing_photos.missing", item_id=item.id, photo=photo.filename)
             continue
-        with Image.open(source) as img:
+        try:
+            opened = open_image(source)
+        except Image.DecompressionBombError as exc:
+            raise PhotoTooLargeError(position) from exc
+        with opened as img:
             img = _flatten(ImageOps.exif_transpose(img))
             img.thumbnail((PHOTO_MAX_DIMENSION, PHOTO_MAX_DIMENSION))
             img.info.pop("comment", None)  # Pillow schreibt ihn sonst ins neue JPEG

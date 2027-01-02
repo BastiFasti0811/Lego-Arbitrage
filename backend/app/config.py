@@ -231,7 +231,12 @@ class Settings(BaseSettings):
     heartbeat_enabled: bool = True  # Run the hourly pipeline-health watchdog
     heartbeat_realert_hours: int = 6  # Min hours between repeat alerts per task
 
-    model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "case_sensitive": False}
+    model_config = {
+        "env_file": ".env",
+        "env_file_encoding": "utf-8",
+        "case_sensitive": False,
+        "hide_input_in_errors": True,  # Fehlertexte nennen den Schluessel, nicht den Wert
+    }
 
     @property
     def cors_origin_list(self) -> list[str]:
