@@ -232,18 +232,33 @@ def _text_basis(listing: Listing) -> tuple:
     return listing.status, listing.current_price, listing.title, listing.body
 
 
+def _item_basis(item: InventoryItem) -> tuple:
+    """Alles am Posten, was im Anzeigentext landet, plus sein Status."""
+    return item.status, item.set_number, item.set_name, item.condition, item.notes, item.quantity
+
+
 async def _lock_if_unchanged(
-    session: AsyncSession, item_id: int, item_status: str, listing_id: int | None, basis: tuple | None
+    session: AsyncSession, item_id: int, item_basis: tuple, listing_id: int | None, basis: tuple | None
 ) -> None:
     """Nach dem KI-Aufruf sperren, vor dem Speichern: Er dauert bis zu Minuten, so lange soll niemand warten.
 
     Liest nur Spalten und ohne Autoflush, damit die noch nicht gespeicherten Texte an den
     Objekten bleiben. Ein neuer Entwurf hat noch keine `listing_id`."""
     options = {"autoflush": False}
-    status = await session.execute(
-        select(InventoryItem.status).where(InventoryItem.id == item_id).with_for_update().execution_options(**options)
+    row = await session.execute(
+        select(
+            InventoryItem.status,
+            InventoryItem.set_number,
+            InventoryItem.set_name,
+            InventoryItem.condition,
+            InventoryItem.notes,
+            InventoryItem.quantity,
+        )
+        .where(InventoryItem.id == item_id)
+        .with_for_update()
+        .execution_options(**options)
     )
-    unchanged = status.scalar_one_or_none() == item_status
+    unchanged = row.one_or_none() == item_basis
     if listing_id is not None:
         row = await session.execute(
             select(Listing.status, Listing.current_price, Listing.title, Listing.body)
@@ -327,7 +342,7 @@ async def prepare_listing(item_id: int, data: ListingPrepareRequest, session: As
     wird von Hand). Faellt die KI aus, kommt die Vorlage mit Warnung statt 503,
     damit der Klick nie ins Leere geht."""
     item = await _get_item(item_id, session)
-    item_status, basis = item.status, {x.id: _text_basis(x) for x in item.listings}
+    item_basis, basis = _item_basis(item), {x.id: _text_basis(x) for x in item.listings}
     try:
         prepared = await prepare_listing_draft(
             item, data.platform, price=data.price, rules=await load_rules(session)
@@ -335,7 +350,7 @@ async def prepare_listing(item_id: int, data: ListingPrepareRequest, session: As
     except ListingPrepareError as exc:
         raise HTTPException(status_code=400, detail=exc.detail) from exc
     listing_id = None if prepared.created else prepared.listing.id
-    await _lock_if_unchanged(session, item_id, item_status, listing_id, basis.get(listing_id))
+    await _lock_if_unchanged(session, item_id, item_basis, listing_id, basis.get(listing_id))
     if prepared.created:
         session.add(prepared.listing)
     try:
@@ -391,7 +406,7 @@ async def refresh_listing_text(item_id: int, listing_id: int, session: AsyncSess
     except AIProviderError as exc:
         raise HTTPException(status_code=503, detail=exc.detail) from exc
 
-    await _lock_if_unchanged(session, item_id, item.status, listing_id, _text_basis(listing))
+    await _lock_if_unchanged(session, item_id, _item_basis(item), listing_id, _text_basis(listing))
     apply_text(listing, item, text, rules.sales_mode)
     await session.commit()
     await session.refresh(listing)

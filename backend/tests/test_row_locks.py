@@ -273,6 +273,30 @@ async def test_an_undisturbed_ai_text_is_stored(monkeypatch, sessions, ebay, htt
     assert (listing.title, listing.current_price) == ("Neu", price)
 
 
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [(f"{LISTING}/refresh-text", None), ("1/listings/prepare", {"platform": "EBAY", "price": 120})],
+)
+async def test_an_ai_text_for_an_outdated_condition_is_dropped(
+    monkeypatch, sessions, ebay, http, tmp_path, path, body
+):
+    await _seed(sessions, tmp_path, status="DRAFT")
+
+    async def _slow_text(*_args, **_kwargs):
+        ebay.started.set()
+        await ebay.go_on.wait()
+        return SimpleNamespace(title="Neu", body="Neu", platform_category=None)
+
+    for module in (listing_routes, listing_prepare):
+        monkeypatch.setattr(module, "write_text", _slow_text)
+    early, answer, [change] = await _while_held(
+        ebay, http.post(path, json=body), http.patch("1", json={"condition": "USED_COMPLETE"})
+    )
+    assert early == [True] and change.status_code == 200, change.text
+    assert answer.status_code == 409, answer.text
+    assert (await _all(sessions, Listing))[0].title == "LEGO 75192"
+
+
 # ── Verkaufsabgleich ────────────────────────────────────────────────
 
 
