@@ -102,6 +102,9 @@ class _FakeValuationSession:
         self.added: list = []
         self.commits = 0
 
+    def get_bind(self):  # die Startsperre gibt es nur auf Postgres
+        return SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
+
     async def execute(self, _statement):
         return _FakeValuationResult(self._latest_run)
 

@@ -43,19 +43,23 @@ def _default_pricing_rules(monkeypatch):
     async def _rules(_session):
         return DEFAULT_RULES
 
+    async def _unchanged(*_args):
+        """Sperre nach dem KI-Aufruf: test_row_locks.py prueft sie gegen Postgres."""
+
     monkeypatch.setattr(listing_routes, "load_rules", _rules)
+    monkeypatch.setattr(listing_routes, "_lock_if_unchanged", _unchanged)
 
 
 class _FakeSession:
-    """Fake session for the listing routes: one execute() per _get_item/_get_listing
-    call, plus add/commit/rollback/refresh tracking. commit_error lets a test make
-    commit() raise, e.g. to simulate the DB partial-unique-index race.
+    """Fake session for the listing routes: one execute() per _lock_item call
+    (two per _lock_listing: first the item, then the listing), plus
+    add/commit/rollback/refresh tracking. commit_error lets a test make commit() raise,
+    e.g. to simulate the DB partial-unique-index race.
 
     fetch_result is returned for every execute() call — enough for routes that
-    only look up one row. refresh_listing_text looks up the listing and then
-    the item (two separate queries, since Listing.item isn't eager-loaded and
-    async lazy-loading isn't available) — pass fetch_results as an ordered list
-    for that case; each execute() call pops the next entry."""
+    only look up one row. Routes that lock a listing look up the item and then
+    the listing (refresh_listing_text: the other way round) — pass fetch_results as an ordered list for that case; each
+    execute() call pops the next entry."""
 
     def __init__(self, fetch_result=None, *, fetch_results: list | None = None, commit_error: Exception | None = None):
         self._fetch_result = fetch_result
@@ -385,7 +389,9 @@ async def test_prepare_takes_price_from_market_when_none_given(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_prepare_rejects_when_already_active(monkeypatch):
-    existing = SimpleNamespace(platform="KLEINANZEIGEN", status=ListingStatus.ACTIVE.value)
+    existing = SimpleNamespace(
+        id=1, title=None, body=None, current_price=80.0, platform="KLEINANZEIGEN", status=ListingStatus.ACTIVE.value
+    )
     item = _item(listings=[existing])
     session = _FakeSession(fetch_result=item)
     fake = _FakeProvider(text=ListingText(title="x", body="y", platform_category="z"))
@@ -559,7 +565,7 @@ async def test_prepare_translates_integrity_error_to_400(monkeypatch):
 @pytest.mark.asyncio
 async def test_activate_uses_draft_price_today_and_default_floor():
     draft = _listing(status=ListingStatus.DRAFT.value, current_price=60.0, min_price=None, title="T", body="B")
-    session = _FakeSession(fetch_results=[draft, _item()])
+    session = _FakeSession(fetch_results=[_item(), draft])
 
     response = await activate_listing(
         item_id=1,
@@ -583,7 +589,7 @@ async def test_activate_accepts_explicit_price_and_date():
     from datetime import date
 
     draft = _listing(status=ListingStatus.DRAFT.value, current_price=60.0, min_price=None)
-    session = _FakeSession(fetch_results=[draft, _item()])
+    session = _FakeSession(fetch_results=[_item(), draft])
 
     response = await activate_listing(
         item_id=1,
@@ -610,7 +616,7 @@ async def test_activate_accepts_explicit_price_and_date():
 )
 async def test_activate_rejects_urls_that_do_not_belong_to_the_platform(url):
     draft = _listing(status=ListingStatus.DRAFT.value, current_price=60.0, min_price=None)
-    session = _FakeSession(fetch_results=[draft, _item()])
+    session = _FakeSession(fetch_results=[_item(), draft])
 
     with pytest.raises(HTTPException) as exc_info:
         await activate_listing(item_id=1, listing_id=1, data=ListingActivateRequest(url=url), session=session)
@@ -623,7 +629,7 @@ async def test_activate_rejects_urls_that_do_not_belong_to_the_platform(url):
 @pytest.mark.asyncio
 async def test_activate_accepts_ebay_url_for_ebay_draft():
     draft = _listing(platform="EBAY", status=ListingStatus.DRAFT.value, current_price=80.0, min_price=None)
-    session = _FakeSession(fetch_results=[draft, _item()])
+    session = _FakeSession(fetch_results=[_item(), draft])
 
     response = await activate_listing(
         item_id=1, listing_id=1, data=ListingActivateRequest(url="https://www.ebay.de/itm/1234567"), session=session
@@ -651,7 +657,7 @@ async def test_activate_rejects_non_draft_listing():
 @pytest.mark.asyncio
 async def test_activate_rejects_draft_without_price():
     draft = _listing(status=ListingStatus.DRAFT.value, current_price=None, min_price=None)
-    session = _FakeSession(fetch_results=[draft, _item()])
+    session = _FakeSession(fetch_results=[_item(), draft])
 
     with pytest.raises(HTTPException) as exc_info:
         await activate_listing(
@@ -668,7 +674,7 @@ async def test_activate_rejects_draft_without_price():
 @pytest.mark.asyncio
 async def test_activate_rejects_sold_item():
     draft = _listing(status=ListingStatus.DRAFT.value, current_price=60.0, min_price=None)
-    session = _FakeSession(fetch_results=[draft, _item(status="SOLD")])
+    session = _FakeSession(fetch_results=[_item(status="SOLD"), draft])
 
     with pytest.raises(HTTPException) as exc_info:
         await activate_listing(

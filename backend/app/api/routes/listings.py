@@ -35,7 +35,7 @@ from app.services.ebay_api import (
     is_configured,
 )
 from app.services.listing_check import days_online, item_label
-from app.services.listing_lock import lock_listing
+from app.services.listing_lock import lock_item, lock_listing
 from app.services.listing_prepare import (
     ListingPrepareError,
     activate_draft,
@@ -228,8 +228,60 @@ async def _get_listing(item_id: int, listing_id: int, session: AsyncSession) -> 
     return listing
 
 
+def _text_basis(listing: Listing) -> tuple:
+    return listing.status, listing.current_price, listing.title, listing.body
+
+
+def _item_basis(item: InventoryItem) -> tuple:
+    """Alles am Posten, was im Anzeigentext landet, plus sein Status."""
+    return item.status, item.set_number, item.set_name, item.condition, item.notes, item.quantity
+
+
+async def _lock_if_unchanged(
+    session: AsyncSession, item_id: int, item_basis: tuple, listing_id: int | None, basis: tuple | None
+) -> None:
+    """Nach dem KI-Aufruf sperren, vor dem Speichern: Er dauert bis zu Minuten, so lange soll niemand warten.
+
+    Liest nur Spalten und ohne Autoflush, damit die noch nicht gespeicherten Texte an den
+    Objekten bleiben. Ein neuer Entwurf hat noch keine `listing_id`."""
+    options = {"autoflush": False}
+    row = await session.execute(
+        select(
+            InventoryItem.status,
+            InventoryItem.set_number,
+            InventoryItem.set_name,
+            InventoryItem.condition,
+            InventoryItem.notes,
+            InventoryItem.quantity,
+        )
+        .where(InventoryItem.id == item_id)
+        .with_for_update()
+        .execution_options(**options)
+    )
+    unchanged = row.one_or_none() == item_basis
+    if listing_id is not None:
+        row = await session.execute(
+            select(Listing.status, Listing.current_price, Listing.title, Listing.body)
+            .where(Listing.id == listing_id)
+            .with_for_update()
+            .execution_options(**options)
+        )
+        unchanged = unchanged and row.one_or_none() == basis
+    if not unchanged:
+        await session.rollback()
+        raise HTTPException(status_code=409, detail="Posten oder Listing wurde inzwischen geändert — bitte noch einmal")
+
+
+async def _lock_item(item_id: int, session: AsyncSession) -> InventoryItem:
+    """Fuer Routen, die ein Listing anlegen oder einen Entwurf des Postens uebernehmen."""
+    item = await lock_item(session, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail=f"Inventory item {item_id} not found")
+    return item
+
+
 async def _lock_listing(item_id: int, listing_id: int, session: AsyncSession) -> tuple[InventoryItem, Listing]:
-    """Fuer Routen, die Preis, Status oder Vorschlag pruefen und dann schreiben."""
+    """Fuer Routen, die den Stand eines Listings pruefen und dann schreiben oder eBay aufrufen."""
     item, listing = await lock_listing(session, item_id, listing_id)
     if item is None or listing is None:
         raise HTTPException(status_code=404, detail="Listing nicht gefunden")
@@ -290,12 +342,15 @@ async def prepare_listing(item_id: int, data: ListingPrepareRequest, session: As
     wird von Hand). Faellt die KI aus, kommt die Vorlage mit Warnung statt 503,
     damit der Klick nie ins Leere geht."""
     item = await _get_item(item_id, session)
+    item_basis, basis = _item_basis(item), {x.id: _text_basis(x) for x in item.listings}
     try:
         prepared = await prepare_listing_draft(
             item, data.platform, price=data.price, rules=await load_rules(session)
         )
     except ListingPrepareError as exc:
         raise HTTPException(status_code=400, detail=exc.detail) from exc
+    listing_id = None if prepared.created else prepared.listing.id
+    await _lock_if_unchanged(session, item_id, item_basis, listing_id, basis.get(listing_id))
     if prepared.created:
         session.add(prepared.listing)
     try:
@@ -351,6 +406,7 @@ async def refresh_listing_text(item_id: int, listing_id: int, session: AsyncSess
     except AIProviderError as exc:
         raise HTTPException(status_code=503, detail=exc.detail) from exc
 
+    await _lock_if_unchanged(session, item_id, _item_basis(item), listing_id, _text_basis(listing))
     apply_text(listing, item, text, rules.sales_mode)
     await session.commit()
     await session.refresh(listing)
@@ -366,7 +422,7 @@ async def create_listing(item_id: int, data: ListingCreate, session: AsyncSessio
     SIE aktiviert statt eine zweite Zeile anzulegen — der partial-unique-Index
     liesse das ohnehin nicht zu. Titel/Body/platform_category bleiben dabei
     unangetastet. Bei ACTIVE/PAUSED bleibt es bei 400."""
-    item = await _get_item(item_id, session)
+    item = await _lock_item(item_id, session)
     try:
         check_item_can_be_listed(item)
     except ListingPrepareError as exc:
@@ -444,10 +500,9 @@ async def activate_listing(
 
     Preis kommt vom Entwurf (ausser er wird mitgeschickt), Datum ist heute,
     Schmerzgrenze die Kosten-Untergrenze — wie bei "Als eingestellt markieren"."""
-    listing = await _get_listing(item_id, listing_id, session)
+    item, listing = await _lock_listing(item_id, listing_id, session)
     if listing.status != ListingStatus.DRAFT.value:
         raise HTTPException(status_code=400, detail="Nur ein Entwurf laesst sich aktiv schalten")
-    item = await _get_item(item_id, session)
     price = data.current_price if data.current_price is not None else listing.current_price
     try:
         activate_draft(
@@ -578,7 +633,7 @@ async def end_listing(
 @router.delete("/{item_id}/listings/{listing_id}")
 async def delete_listing(item_id: int, listing_id: int, session: AsyncSession = Depends(get_session)):
     """Fuer Fehleingaben — loescht die Zeile samt Preis-Historie endgueltig."""
-    listing = await _get_listing(item_id, listing_id, session)
+    _item, listing = await _lock_listing(item_id, listing_id, session)
     if listing.ebay_offer_id and listing.status in (ListingStatus.ACTIVE.value, ListingStatus.PAUSED.value):
         raise HTTPException(status_code=409, detail="Läuft auf eBay — erst beenden, dann löschen")
     await session.delete(listing)
@@ -790,9 +845,11 @@ async def publish_on_ebay(
     Nur auf ausdruecklichen Klick und mit `confirm_ebay=true`; es gibt keinen
     automatischen Aufruf. Im Testmodus kommen nur die gebauten Daten zurueck. Scheitert
     eBay nach dem Anlegen des Angebots, bleiben SKU und Angebots-ID gespeichert,
-    damit der naechste Versuch dasselbe Angebot nimmt."""
-    listing = await _get_listing(item_id, listing_id, session)
-    item = await _get_item(item_id, session)
+    damit der naechste Versuch dasselbe Angebot nimmt.
+
+    Die Sperre bleibt bis zum Ende der eBay-Aufrufe: Wer in der Zeit Preis, Menge oder
+    Status aendert, wartet und prueft danach den neuen Stand."""
+    item, listing = await _lock_listing(item_id, listing_id, session)
     shipping_cost = await shipping_cost_for(session, item, listing.current_price)
     rules = await load_rules(session)
     try:
@@ -839,8 +896,10 @@ async def send_tracking_to_ebay(
     confirm_ebay: bool = False,
     session: AsyncSession = Depends(get_session),
 ):
-    """Sendungsnummer zur eBay-Bestellung dieses Listings melden. Die App speichert sie nicht."""
-    listing = await _get_listing(item_id, listing_id, session)
+    """Sendungsnummer zur eBay-Bestellung dieses Listings melden. Die App speichert sie nicht.
+
+    Ein zweiter Klick wartet und sieht dann, was der erste gemeldet hat."""
+    _item, listing = await _lock_listing(item_id, listing_id, session)
     try:
         async with ebay_client(confirm_ebay) as client:
             result = await ebay_tracking.upload_tracking(

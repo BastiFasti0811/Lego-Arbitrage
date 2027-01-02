@@ -46,6 +46,7 @@ from app.models.inventory import InventoryItem, InventoryItemType, InventoryStat
 from app.models.listing import OPEN_LISTING_STATUSES, Listing, ListingPlatform, ListingStatus
 from app.models.settings import AppSetting
 from app.services.ebay_api import EbayClient, EbayError, EbayInputError
+from app.services.listing_lock import lock_listing
 from app.services.listing_photos import export_photos
 from app.services.listing_prepare import ListingPrepareError, activate_draft, check_item_can_be_listed
 from app.services.official_image import sync_image_note
@@ -411,7 +412,13 @@ _REPORTED_KEEP = 200
 
 
 async def _reported_partials(session: AsyncSession) -> tuple[AppSetting | None, list[str]]:
-    query = select(AppSetting).where(AppSetting.key == SETTING_REPORTED_PARTIALS)
+    # Gesperrt und frisch: Abgleich und „Beenden“ ergaenzen dieselbe Zeile.
+    query = (
+        select(AppSetting)
+        .where(AppSetting.key == SETTING_REPORTED_PARTIALS)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     row = (await session.execute(query)).scalar_one_or_none()
     try:
         keys = json.loads(row.value) if row and row.value else []
@@ -501,7 +508,8 @@ async def sync_sales(
 ) -> SyncResult:
     """Bestellungen der letzten Tage gegen die API-Listings abgleichen.
 
-    Idempotent: gebucht wird nur auf Listings, die noch ACTIVE/PAUSED sind.
+    Idempotent: gebucht wird nur auf Listings, die noch ACTIVE/PAUSED sind, geprueft
+    unter der Zeilensperre nach der Abfrage bei eBay.
     Beendete bleiben fuer das Standardfenster dabei, aber nur zum Melden: eBay
     zeigt Bestellungen mit Verzoegerung, und nach dem Beenden kann der Posten
     geteilt, geaendert oder anders verkauft sein (#71).
@@ -557,15 +565,31 @@ async def sync_sales(
             sold_on = _order_date(order)
             last_sale[sku] = max(last_sale.get(sku, sold_on), sold_on)
 
+    # Waehrend der Abfrage kann jemand verkaufen oder beenden: sperren und mit dem neuen
+    # Stand weiterrechnen. Feste Reihenfolge nach Posten, die Merkliste zuletzt, sonst
+    # droht ein Deadlock.
+    booked = [x for sku, x in by_sku.items() if sku in sold_qty or x.item.status == InventoryStatus.SOLD.value]
+    items: dict[str, InventoryItem] = {}
+    gone: set[str] = set()  # inzwischen geloescht; die Bestellung muss trotzdem jemand sehen
+    for loaded in sorted(booked, key=lambda x: (x.item_id, x.id)):
+        sku, items[loaded.ebay_sku] = loaded.ebay_sku, loaded.item
+        item, listing = await lock_listing(session, loaded.item_id, loaded.id)
+        if item is None or listing is None:
+            gone.add(sku)
+        else:
+            items[sku], by_sku[sku] = item, listing
+
     reported_row, reported = await _reported_partials(session)
     newly_reported: list[str] = []
     for sku, qty in sold_qty.items():
-        listing = by_sku[sku]
-        item = listing.item
-        if listing.status == ListingStatus.ENDED.value:
+        item, listing = items[sku], by_sku[sku]
+        if listing.status == ListingStatus.SOLD.value:
+            continue  # inzwischen gebucht
+        if sku in gone or listing.status == ListingStatus.ENDED.value:
             late = sorted(order_ids[sku] - _reported_orders(reported, sku))
             if late:
-                result.after_end.append(f"{_label(item)} (eBay-Bestellung {', '.join(late)}) — {_after_end_hint(item)}")
+                hint = "inzwischen in der App gelöscht, Verkauf bitte prüfen" if sku in gone else _after_end_hint(item)
+                result.after_end.append(f"{_label(item)} (eBay-Bestellung {', '.join(late)}) — {hint}")
                 newly_reported.append(f"{sku}|{','.join(late)}")
             continue
         if item.status == InventoryStatus.SOLD.value:
@@ -593,12 +617,13 @@ async def sync_sales(
         logger.info("ebay.sold", item_id=item.id, listing_id=listing.id, price=price, open_elsewhere=len(others))
 
     # Beim Beenden (`only`) ist das Angebot schon zurueckgezogen.
-    for listing in by_sku.values() if only is None else ():
-        if listing.item.status != InventoryStatus.SOLD.value or listing.status not in OPEN_LISTING_STATUSES:
+    for sku, item in items.items() if only is None else ():
+        listing = by_sku[sku]
+        if sku in gone or item.status != InventoryStatus.SOLD.value or listing.status not in OPEN_LISTING_STATUSES:
             continue
         key = f"running|{listing.ebay_sku}|"
         if key not in reported:
-            result.still_running.append(_label(listing.item))
+            result.still_running.append(_label(item))
             newly_reported.append(key)
 
     if newly_reported:
