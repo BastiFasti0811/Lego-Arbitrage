@@ -77,8 +77,10 @@ def test_upload_accepts_usual_photos(size):
     assert inventory_routes._decode_photo_payload(_upload(content)) == ("image/png", content)
 
 
-def test_upload_still_accepts_what_pillow_cannot_read():
-    assert inventory_routes._decode_photo_payload(_upload(b"kein Bild"))[1] == b"kein Bild"
+# Zweiter Fall: DDS-Kopf mit unbekanntem Pixelformat, dafuer wirft Pillow NotImplementedError.
+@pytest.mark.parametrize("content", [b"kein Bild", b"DDS " + struct.pack("<I", 124) + bytes(120)])
+def test_upload_still_accepts_what_pillow_cannot_read(content):
+    assert inventory_routes._decode_photo_payload(_upload(content))[1] == content
 
 
 @pytest.mark.parametrize("size", TOO_LARGE)

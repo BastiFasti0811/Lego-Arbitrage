@@ -1409,7 +1409,7 @@ def _decode_photo_payload(upload: InventoryPhotoUpload) -> tuple[str, bytes]:
         open_image(BytesIO(raw_bytes)).close()
     except Image.DecompressionBombError as exc:
         raise HTTPException(status_code=422, detail=f"Foto {upload.filename} {TOO_MANY_PIXELS}") from exc
-    except (OSError, ValueError):
+    except (OSError, ValueError, NotImplementedError):
         pass
 
     return content_type, raw_bytes
