@@ -16,13 +16,14 @@ import pytest
 from PIL import Image
 from sqlalchemy import func, select
 
+from app.ai import AIProviderError
 from app.api.routes import inventory as inventory_routes
 from app.api.routes import listings as listing_routes
 from app.models import DealFeedback, LegoSet, ValuationRun
 from app.models.inventory import InventoryItem
 from app.models.inventory_photo import InventoryPhoto
 from app.models.listing import Listing
-from app.services import ebay_listing
+from app.services import ebay_listing, listing_prepare
 from app.services.ebay_api import EbayClient, EbayConfig
 from app.tasks import ebay_sync
 from app.tasks.celery_app import celery_app
@@ -68,6 +69,10 @@ class Ebay(FakeEbay):
         return self.handler(request)
 
 
+def _no_ai():
+    raise AIProviderError("KI aus")
+
+
 @pytest.fixture
 def messages():
     return []
@@ -89,6 +94,7 @@ def ebay(monkeypatch, sessions, messages, tmp_path):
     monkeypatch.setattr(ebay_sync, "_notify", _notify)
     for module in (ebay_sync, listing_routes, ebay_setup):
         monkeypatch.setattr(module, "EbayClient", client)
+    monkeypatch.setattr(listing_prepare, "get_provider", _no_ai)
     for module in (inventory_routes, listing_routes):
         monkeypatch.setattr(module, "PHOTO_STORAGE_ROOT", tmp_path)
     return server
@@ -151,7 +157,7 @@ CLICKS = {
         "POST", f"{LISTING}/activate", {"url": "https://www.ebay.de/itm/1", "current_price": 150}, 400,
     ),
     "Als eingestellt markieren": ("POST", "1/listings", {"platform": "EBAY", "current_price": 150}, 400),
-    "Vorbereiten": ("POST", "1/listings/prepare", {"platform": "EBAY", "price": 150}, 400),
+    "Vorbereiten": ("POST", "1/listings/prepare", {"platform": "EBAY", "price": 150}, 409),
     "Zweites Einstellen": ("POST", PUBLISH, None, 400),
 }
 
@@ -206,6 +212,65 @@ async def test_a_failed_publish_releases_the_lock(sessions, ebay, http, tmp_path
     early, published, [answer] = await _while_held(ebay, http.post(PUBLISH), http.patch("1", json={"notes": "x"}))
     assert early == [False]
     assert (published.status_code, answer.status_code) == (502, 200)
+
+
+async def test_the_official_image_waits_for_the_running_publish(monkeypatch, sessions, ebay, http, tmp_path):
+    """Sonst stuende der Bildhinweis im Text der App, aber nicht auf eBay."""
+    await _seed(sessions, tmp_path, quantity=3, status="DRAFT")
+    image = SimpleNamespace(source="Rebrickable", url="https://cdn.rebrickable.com/1.jpg")
+
+    async def _fetch(*_args):
+        return (tmp_path / "1" / "0.jpg").read_bytes(), image
+
+    monkeypatch.setattr(inventory_routes, "get_catalog", lambda: SimpleNamespace(is_mock=False))
+    monkeypatch.setattr(inventory_routes, "fetch_official_image", _fetch)
+    ebay.hold = "/publish"
+    early, _published, [answer] = await _while_held(ebay, http.post(PUBLISH), http.post("1/photos/official"))
+    assert early == [False] and answer.status_code == 200, answer.text
+    [listing] = await _all(sessions, Listing)
+    assert (listing.status, listing.body) == ("ACTIVE", "Text")
+
+
+# ── KI-Texte ────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [(f"{LISTING}/refresh-text", None), ("1/listings/prepare", {"platform": "EBAY", "price": 120})],
+)
+async def test_a_sale_does_not_wait_for_the_ai_text(monkeypatch, sessions, ebay, http, tmp_path, path, body):
+    await _seed(sessions, tmp_path, status="DRAFT")
+
+    async def _slow_text(*_args, **_kwargs):
+        ebay.started.set()
+        await ebay.go_on.wait()
+        return SimpleNamespace(title="Neu", body="Neu", platform_category=None)
+
+    for module in (listing_routes, listing_prepare):
+        monkeypatch.setattr(module, "write_text", _slow_text)
+    early, answer, [sale] = await _while_held(ebay, http.post(path, json=body), http.post("1/sell", json=KLEINANZEIGEN))
+    assert early == [True] and sale.status_code == 200
+    assert answer.status_code == 409, answer.text
+    [listing] = await _all(sessions, Listing)
+    assert (listing.title, listing.current_price) == ("LEGO 75192", 100.0)
+
+
+@pytest.mark.parametrize(
+    ("path", "body", "price"),
+    [(f"{LISTING}/refresh-text", None, 100.0), ("1/listings/prepare", {"platform": "EBAY", "price": 120}, 120.0)],
+)
+async def test_an_undisturbed_ai_text_is_stored(monkeypatch, sessions, ebay, http, tmp_path, path, body, price):
+    await _seed(sessions, tmp_path, status="DRAFT")
+
+    async def _text(*_args, **_kwargs):
+        return SimpleNamespace(title="Neu", body="Neu", platform_category=None)
+
+    for module in (listing_routes, listing_prepare):
+        monkeypatch.setattr(module, "write_text", _text)
+    answer = await http.post(path, json=body)
+    assert answer.status_code == 200, answer.text
+    [listing] = await _all(sessions, Listing)
+    assert (listing.title, listing.current_price) == ("Neu", price)
 
 
 # ── Verkaufsabgleich ────────────────────────────────────────────────
@@ -302,6 +367,19 @@ async def test_an_order_seen_only_by_the_sync_is_reported_after_the_end(sessions
     assert early == [True] and answer.json()["status"] == "ENDED"
     assert (outcome["sold"], outcome["after_end"]) == (0, 1)
     assert await _stored_sale(sessions) == (None, None, "ENDED")
+
+
+@pytest.mark.parametrize("path", [LISTING, "1"])
+async def test_an_order_is_reported_when_the_row_is_deleted_meanwhile(
+    sessions, ebay, http, messages, tmp_path, path
+):
+    await _seed(sessions, tmp_path, status="ENDED")
+    ebay.orders, ebay.hold = _sold_on_ebay(), ORDERS
+    early, outcome, [answer] = await _while_held(ebay, ebay_sync._sync_async(), http.delete(path))
+    assert early == [True] and answer.status_code == 200
+    assert (outcome["sold"], outcome["after_end"]) == (0, 1)
+    [message] = messages
+    assert "inzwischen in der App gelöscht" in message
 
 
 # ── Sendungsnummer ──────────────────────────────────────────────────

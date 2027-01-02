@@ -729,7 +729,7 @@ async def add_official_image(item_id: int, session: AsyncSession = Depends(get_s
         raise HTTPException(status_code=_CATALOG_STATUS.get(type(exc), 502), detail=exc.detail) from exc
 
     # Der Abruf dauert Sekunden: inzwischen gespeicherte Fotos und Texte mitnehmen.
-    item = await _get_item(item_id, session, fresh=True)
+    item = await _lock_item(item_id, session)
     photo_dir = _photo_dir(item_id)
     photo_dir.mkdir(parents=True, exist_ok=True)
     file_path = photo_dir / f"{uuid4().hex}.jpg"
@@ -785,13 +785,14 @@ async def delete_inventory_photo(
     photo_id: int,
     session: AsyncSession = Depends(get_session),
 ):
+    await _lock_item(item_id, session)
     photo = await _get_photo(item_id, photo_id, session)
     file_path = _photo_dir(item_id) / photo.filename
     await session.delete(photo)
     await session.flush()
     await _reindex_photos(item_id, session)
     # Auch ohne eigenes Foto faellt das offizielle Bild aus der Anzeige.
-    _sync_draft_notes(await _get_item(item_id, session))
+    _sync_draft_notes(await _get_item(item_id, session, fresh=True))
     await session.commit()
     file_path.unlink(missing_ok=True)
     _cleanup_photo_dir(item_id)

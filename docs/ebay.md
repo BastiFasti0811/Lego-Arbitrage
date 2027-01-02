@@ -43,7 +43,7 @@ eBay erlaubt 250 Änderungen je Angebot und Kalendertag ([Inventory API](https:/
 
 ### Gleichzeitige Aktionen
 
-Solange ein Aufruf an eBay läuft, sind Posten und Listing gesperrt (`app/services/listing_lock.py`). Preis ändern, Teilen, Menge ändern, Verkaufen und Löschen warten so lange und prüfen danach den neuen Stand; nach dem Einstellen kommt beim Teilen, Ändern der Menge und Löschen also 409. Ein einzelner Aufruf bricht nach 30 Sekunden ab. Der Verkaufsabgleich sperrt erst nach der Abfrage und nur die betroffenen Posten. Neue Routen, die Status, Menge oder Preis prüfen und dann schreiben, nehmen dieselbe Sperre: erst der Posten, dann das Listing.
+Solange ein Aufruf an eBay läuft, sind Posten und Listing gesperrt (`app/services/listing_lock.py`). Preis ändern, Teilen, Menge ändern, Verkaufen und Löschen warten so lange und prüfen danach den neuen Stand; nach dem Einstellen kommt beim Teilen, Ändern der Menge und Löschen also 409. Ein einzelner Aufruf bricht nach 30 Sekunden ab. Schreibt die KI einen Anzeigentext, sperrt die App erst danach; hat sich inzwischen etwas geändert, kommt 409. Der Verkaufsabgleich sperrt erst nach der Abfrage und nur die betroffenen Posten. Neue Routen, die Status, Menge oder Preis prüfen und dann schreiben, nehmen dieselbe Sperre: erst der Posten, dann das Listing.
 
 ### Sendungsnummer
 

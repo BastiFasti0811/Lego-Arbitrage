@@ -570,23 +570,26 @@ async def sync_sales(
     # droht ein Deadlock.
     booked = [x for sku, x in by_sku.items() if sku in sold_qty or x.item.status == InventoryStatus.SOLD.value]
     items: dict[str, InventoryItem] = {}
-    for sku, item_id, listing_id in sorted(
-        ((x.ebay_sku, x.item_id, x.id) for x in booked), key=lambda row: row[1:]
-    ):
-        item, listing = await lock_listing(session, item_id, listing_id)
-        if item is not None and listing is not None:  # sonst inzwischen geloescht
+    gone: set[str] = set()  # inzwischen geloescht; die Bestellung muss trotzdem jemand sehen
+    for loaded in sorted(booked, key=lambda x: (x.item_id, x.id)):
+        sku, items[loaded.ebay_sku] = loaded.ebay_sku, loaded.item
+        item, listing = await lock_listing(session, loaded.item_id, loaded.id)
+        if item is None or listing is None:
+            gone.add(sku)
+        else:
             items[sku], by_sku[sku] = item, listing
 
     reported_row, reported = await _reported_partials(session)
     newly_reported: list[str] = []
     for sku, qty in sold_qty.items():
-        item, listing = items.get(sku), by_sku[sku]
-        if item is None or listing.status == ListingStatus.SOLD.value:
-            continue  # inzwischen geloescht oder schon gebucht
-        if listing.status == ListingStatus.ENDED.value:
+        item, listing = items[sku], by_sku[sku]
+        if listing.status == ListingStatus.SOLD.value:
+            continue  # inzwischen gebucht
+        if sku in gone or listing.status == ListingStatus.ENDED.value:
             late = sorted(order_ids[sku] - _reported_orders(reported, sku))
             if late:
-                result.after_end.append(f"{_label(item)} (eBay-Bestellung {', '.join(late)}) — {_after_end_hint(item)}")
+                hint = "inzwischen in der App gelöscht, Verkauf bitte prüfen" if sku in gone else _after_end_hint(item)
+                result.after_end.append(f"{_label(item)} (eBay-Bestellung {', '.join(late)}) — {hint}")
                 newly_reported.append(f"{sku}|{','.join(late)}")
             continue
         if item.status == InventoryStatus.SOLD.value:
@@ -616,7 +619,7 @@ async def sync_sales(
     # Beim Beenden (`only`) ist das Angebot schon zurueckgezogen.
     for sku, item in items.items() if only is None else ():
         listing = by_sku[sku]
-        if item.status != InventoryStatus.SOLD.value or listing.status not in OPEN_LISTING_STATUSES:
+        if sku in gone or item.status != InventoryStatus.SOLD.value or listing.status not in OPEN_LISTING_STATUSES:
             continue
         key = f"running|{listing.ebay_sku}|"
         if key not in reported:
